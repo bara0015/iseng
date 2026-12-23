@@ -47,21 +47,6 @@
       cursor: pointer;
     }
 
-    /* Safe-area-aware minimal HUD positioning for notched / dynamic island phones */
-    .hud-bottom-left {
-      position: fixed;
-      left: max(12px, env(safe-area-inset-left));
-      bottom: max(12px, env(safe-area-inset-bottom));
-      z-index: 20;
-    }
-
-    .hud-bottom-right {
-      position: fixed;
-      right: max(12px, env(safe-area-inset-right));
-      bottom: max(12px, env(safe-area-inset-bottom));
-      z-index: 20;
-    }
-
     .hud-top-right {
       position: fixed;
       right: max(12px, env(safe-area-inset-right));
@@ -85,15 +70,6 @@
     .hud-pill:active {
       transform: scale(0.95);
     }
-
-    @keyframes pulseDot {
-      0%, 100% { opacity: 0.4; transform: scale(0.9); }
-      50% { opacity: 1; transform: scale(1.15); }
-    }
-
-    .status-dot-active {
-      animation: pulseDot 1.6s ease-in-out infinite;
-    }
   </style>
 </head>
 <body class="bg-black text-pink-200 overflow-hidden">
@@ -114,53 +90,6 @@
     </svg>
   </button>
 
-  <!-- Subtle bottom-left audio status indicator -->
-  <div
-    id="audio-status-bar"
-    class="hud-bottom-left hud-pill flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] sm:text-xs text-pink-200/80 pointer-events-none"
-  >
-    <span id="status-dot" class="w-2 h-2 rounded-full bg-pink-500/60"></span>
-    <span id="audio-status">Menyiapkan audio...</span>
-  </div>
-
-  <!-- Minimal bottom-right controls: load local MP3 + mute/unmute toggle -->
-  <div class="hud-bottom-right flex items-center gap-2">
-    <input id="mp3-input" type="file" accept="audio/*" class="hidden" />
-
-    <label
-      for="mp3-input"
-      title="Muat file lagu MP3 lokal"
-      class="hud-pill cursor-pointer flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-xs text-pink-200/85"
-    >
-      <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-pink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M9 18V5l12-2v13"></path>
-        <circle cx="6" cy="18" r="3"></circle>
-        <circle cx="18" cy="16" r="3"></circle>
-      </svg>
-      <span class="hidden sm:inline">Pilih MP3</span>
-    </label>
-
-    <button
-      id="mute-btn"
-      type="button"
-      aria-label="Toggle suara"
-      title="Mute / Unmute"
-      class="hud-pill flex items-center justify-center w-9 h-8 sm:w-auto sm:px-3 sm:py-1.5 rounded-full text-[11px] sm:text-xs text-pink-200/90 gap-1.5"
-    >
-      <svg id="icon-sound-on" xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-pink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-      </svg>
-      <svg id="icon-sound-off" xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-pink-300/60 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-        <line x1="23" y1="9" x2="17" y2="15"></line>
-        <line x1="17" y1="9" x2="23" y2="15"></line>
-      </svg>
-      <span id="mute-label" class="hidden sm:inline">Suara: ON</span>
-    </button>
-  </div>
-
   <!-- Default GitHub raw MP3 audio element -->
   <audio
     id="custom-audio"
@@ -178,14 +107,7 @@
       const canvas = document.getElementById("scene");
       const ctx = canvas.getContext("2d");
 
-      const statusEl = document.getElementById("audio-status");
-      const statusDot = document.getElementById("status-dot");
-      const muteBtn = document.getElementById("mute-btn");
       const resetBtn = document.getElementById("reset-btn");
-      const muteLabel = document.getElementById("mute-label");
-      const iconSoundOn = document.getElementById("icon-sound-on");
-      const iconSoundOff = document.getElementById("icon-sound-off");
-      const mp3Input = document.getElementById("mp3-input");
       const customAudio = document.getElementById("custom-audio");
 
       // Layout and responsive scaling state
@@ -230,10 +152,7 @@
       let audioCtx = null;
       let masterGain = null;
       let synthInterval = null;
-      let isMuted = false;
-      // Default to true so the GitHub raw MP3 plays first
       let isUsingCustomMp3 = true;
-      let customObjectUrl = null;
       let synthStep = 0;
 
       const CHORDS = [
@@ -250,36 +169,13 @@
         493.88, 587.33, 659.25, 587.33,
       ];
 
-      function updateStatusUI(text, active) {
-        statusEl.textContent = text;
-        if (active && !isMuted) {
-          statusDot.className = "w-2 h-2 rounded-full bg-pink-400 status-dot-active";
-        } else if (isMuted) {
-          statusDot.className = "w-2 h-2 rounded-full bg-pink-300/35";
-        } else {
-          statusDot.className = "w-2 h-2 rounded-full bg-amber-400/75";
-        }
-      }
-
-      function updateMuteUI() {
-        if (isMuted) {
-          iconSoundOn.classList.add("hidden");
-          iconSoundOff.classList.remove("hidden");
-          muteLabel.textContent = "Suara: OFF";
-        } else {
-          iconSoundOn.classList.remove("hidden");
-          iconSoundOff.classList.add("hidden");
-          muteLabel.textContent = "Suara: ON";
-        }
-      }
-
       function initAudioContext() {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
         if (!audioCtx) {
           audioCtx = new AudioCtx();
           masterGain = audioCtx.createGain();
-          masterGain.gain.value = isMuted ? 0 : 0.32;
+          masterGain.gain.value = 0.32;
           masterGain.connect(audioCtx.destination);
         }
         return audioCtx;
@@ -330,7 +226,7 @@
         if (!ctxAudio) return;
 
         synthInterval = window.setInterval(() => {
-          if (!audioCtx || audioCtx.state !== "running" || isUsingCustomMp3 || isMuted) return;
+          if (!audioCtx || audioCtx.state !== "running" || isUsingCustomMp3) return;
           if (synthStep % 4 === 0) {
             const chordIdx = Math.floor(synthStep / 4) % CHORDS.length;
             playChordPad(CHORDS[chordIdx], 2.15);
@@ -340,39 +236,25 @@
         }, 520);
       }
 
-      function stopSynthLoop() {
-        if (synthInterval) {
-          clearInterval(synthInterval);
-          synthInterval = null;
-        }
-      }
-
       // Fallback to built-in synth if the remote MP3 fails to load
       customAudio.addEventListener("error", () => {
         if (!isUsingCustomMp3) return;
         isUsingCustomMp3 = false;
-        updateStatusUI("MP3 gagal, memakai melodi", false);
         tryAutoplay();
       });
 
       async function tryAutoplay() {
         if (isUsingCustomMp3) {
           try {
-            customAudio.muted = isMuted;
             await customAudio.play();
-            updateStatusUI(isMuted ? "Musik dimute" : "Memutar musik...", !isMuted);
             return true;
           } catch {
-            updateStatusUI("Sentuh layar untuk memutar musik", false);
             return false;
           }
         }
 
         const ctxAudio = initAudioContext();
-        if (!ctxAudio) {
-          updateStatusUI("Web Audio tidak didukung", false);
-          return false;
-        }
+        if (!ctxAudio) return false;
 
         try {
           if (ctxAudio.state === "suspended") {
@@ -383,23 +265,14 @@
         }
 
         startSynthLoop();
-
-        if (ctxAudio.state === "running") {
-          updateStatusUI(isMuted ? "Melodi dimute" : "Melodi romantis aktif", !isMuted);
-          return true;
-        } else {
-          updateStatusUI("Sentuh layar untuk suara", false);
-          return false;
-        }
+        return ctxAudio.state === "running";
       }
 
       function bindFirstGestureUnlock() {
         const unlock = async () => {
           if (isUsingCustomMp3) {
             try {
-              customAudio.muted = isMuted;
               await customAudio.play();
-              updateStatusUI(isMuted ? "Musik dimute" : "Memutar musik...", !isMuted);
             } catch {
               // ignore
             }
@@ -413,9 +286,6 @@
               }
             }
             startSynthLoop();
-            if (ctxAudio && ctxAudio.state === "running") {
-              updateStatusUI(isMuted ? "Melodi dimute" : "Melodi romantis aktif", !isMuted);
-            }
           }
           window.removeEventListener("pointerdown", unlock);
           window.removeEventListener("keydown", unlock);
@@ -424,46 +294,6 @@
         window.addEventListener("pointerdown", unlock, { once: true });
         window.addEventListener("keydown", unlock, { once: true });
       }
-
-      muteBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        isMuted = !isMuted;
-        updateMuteUI();
-
-        if (masterGain && audioCtx) {
-          masterGain.gain.setTargetAtTime(isMuted ? 0 : 0.32, audioCtx.currentTime, 0.05);
-        }
-        if (isUsingCustomMp3) {
-          customAudio.muted = isMuted;
-          updateStatusUI(isMuted ? "Musik dimute" : "Memutar musik...", !isMuted);
-        } else if (audioCtx && audioCtx.state === "running") {
-          updateStatusUI(isMuted ? "Melodi dimute" : "Melodi romantis aktif", !isMuted);
-        }
-      });
-
-      mp3Input.addEventListener("change", async (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-
-        if (customObjectUrl) {
-          URL.revokeObjectURL(customObjectUrl);
-        }
-        customObjectUrl = URL.createObjectURL(file);
-        customAudio.src = customObjectUrl;
-        customAudio.muted = isMuted;
-        isUsingCustomMp3 = true;
-        stopSynthLoop();
-
-        try {
-          await customAudio.play();
-          updateStatusUI(
-            isMuted ? "MP3 dimute" : `MP3: ${file.name.slice(0, 18)}`,
-            !isMuted
-          );
-        } catch {
-          updateStatusUI("Sentuh layar untuk memutar MP3", false);
-        }
-      });
 
       // ============================================================
       // Particle System (Distinct Parametric Heart Silhouette)
@@ -677,7 +507,6 @@
       });
 
       resize();
-      updateMuteUI();
       bindFirstGestureUnlock();
       tryAutoplay();
 
