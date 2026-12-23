@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#000000" />
+  <title>Love Touch</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100svh;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background-color: #000000;
+      touch-action: manipulation;
+      font-family: "Inter", Arial, Helvetica, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+
+    /* Safe-area-aware minimal HUD positioning for notched / dynamic island phones */
+    .hud-bottom-left {
+      position: fixed;
+      left: max(12px, env(safe-area-inset-left));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 20;
+    }
+
+    .hud-bottom-right {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 20;
+    }
+
+    .hud-top-right {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      top: max(12px, env(safe-area-inset-top));
+      z-index: 20;
+    }
+
+    .hud-pill {
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      background: rgba(25, 10, 18, 0.55);
+      border: 1px solid rgba(255, 115, 155, 0.24);
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+    }
+
+    .hud-pill:hover {
+      background: rgba(45, 16, 30, 0.72);
+      border-color: rgba(255, 115, 155, 0.48);
+    }
+
+    .hud-pill:active {
+      transform: scale(0.95);
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 0.4; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+
+    .status-dot-active {
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-black text-pink-200 overflow-hidden">
+  <!-- Full-screen Canvas for Love Touch animation -->
+  <canvas id="scene"></canvas>
+
+  <!-- Tiny subtle reset button (top-right, safe-area aware) -->
+  <button
+    id="reset-btn"
+    type="button"
+    aria-label="Reset animasi"
+    title="Reset (R)"
+    class="hud-top-right hud-pill flex items-center justify-center w-8 h-8 rounded-full text-pink-300/75 hover:text-pink-100"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+      <path d="M3 3v5h5"></path>
+    </svg>
+  </button>
+
+  <!-- Subtle bottom-left audio status indicator -->
+  <div
+    id="audio-status-bar"
+    class="hud-bottom-left hud-pill flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] sm:text-xs text-pink-200/80 pointer-events-none"
+  >
+    <span id="status-dot" class="w-2 h-2 rounded-full bg-pink-500/60"></span>
+    <span id="audio-status">Menyiapkan audio...</span>
+  </div>
+
+  <!-- Minimal bottom-right controls: load local MP3 + mute/unmute toggle -->
+  <div class="hud-bottom-right flex items-center gap-2">
+    <input id="mp3-input" type="file" accept="audio/*" class="hidden" />
+
+    <label
+      for="mp3-input"
+      title="Muat file lagu MP3 lokal"
+      class="hud-pill cursor-pointer flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-xs text-pink-200/85"
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-pink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 18V5l12-2v13"></path>
+        <circle cx="6" cy="18" r="3"></circle>
+        <circle cx="18" cy="16" r="3"></circle>
+      </svg>
+      <span class="hidden sm:inline">Pilih MP3</span>
+    </label>
+
+    <button
+      id="mute-btn"
+      type="button"
+      aria-label="Toggle suara"
+      title="Mute / Unmute"
+      class="hud-pill flex items-center justify-center w-9 h-8 sm:w-auto sm:px-3 sm:py-1.5 rounded-full text-[11px] sm:text-xs text-pink-200/90 gap-1.5"
+    >
+      <svg id="icon-sound-on" xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-pink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>
+      <svg id="icon-sound-off" xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-pink-300/60 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <line x1="23" y1="9" x2="17" y2="15"></line>
+        <line x1="17" y1="9" x2="23" y2="15"></line>
+      </svg>
+      <span id="mute-label" class="hidden sm:inline">Suara: ON</span>
+    </button>
+  </div>
+
+  <!-- Default GitHub raw MP3 audio element -->
+  <audio
+    id="custom-audio"
+    src="https://raw.githubusercontent.com/bara0015/iseng/bbee0eb51d32086afd8beb5035cb9155197cce2d/ssstik.io_1798027466741.mp3"
+    loop
+    preload="auto"
+    playsinline
+    crossorigin="anonymous"
+  ></audio>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d");
+
+      const statusEl = document.getElementById("audio-status");
+      const statusDot = document.getElementById("status-dot");
+      const muteBtn = document.getElementById("mute-btn");
+      const resetBtn = document.getElementById("reset-btn");
+      const muteLabel = document.getElementById("mute-label");
+      const iconSoundOn = document.getElementById("icon-sound-on");
+      const iconSoundOff = document.getElementById("icon-sound-off");
+      const mp3Input = document.getElementById("mp3-input");
+      const customAudio = document.getElementById("custom-audio");
+
+      // Layout and responsive scaling state
+      let width = 0;
+      let height = 0;
+      let cx = 0;
+      let cy = 0;
+      let heartScale = 1;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // Vibrant pink/red color palette
+      const COLORS = [
+        [255, 78, 128],
+        [238, 48, 98],
+        [255, 122, 162],
+        [224, 42, 92],
+      ];
+
+      // ============================================================
+      // Heart Geometry Helpers
+      // ============================================================
+
+      function heartPoint(t, scale, ox, oy) {
+        const x = 16 * Math.pow(Math.sin(t), 3);
+        const y = -(
+          13 * Math.cos(t) -
+          5 * Math.cos(2 * t) -
+          2 * Math.cos(3 * t) -
+          Math.cos(4 * t)
+        );
+        return [ox + x * scale, oy + y * scale];
+      }
+
+      const baseHeartPoly = Array.from({ length: 160 }, (_, i) =>
+        heartPoint((i * Math.PI * 2) / 160, 1, 0, 0)
+      );
+
+      // ============================================================
+      // GitHub MP3 Audio + Web Audio API Fallback Synthesizer
+      // ============================================================
+
+      let audioCtx = null;
+      let masterGain = null;
+      let synthInterval = null;
+      let isMuted = false;
+      // Default to true so the GitHub raw MP3 plays first
+      let isUsingCustomMp3 = true;
+      let customObjectUrl = null;
+      let synthStep = 0;
+
+      const CHORDS = [
+        [261.63, 329.63, 392.0, 493.88],
+        [220.0, 261.63, 329.63, 392.0],
+        [174.61, 220.0, 261.63, 329.63],
+        [196.0, 246.94, 293.66, 329.63],
+      ];
+
+      const ARPEGGIO = [
+        523.25, 659.25, 783.99, 659.25,
+        493.88, 659.25, 783.99, 587.33,
+        440.0, 523.25, 659.25, 523.25,
+        493.88, 587.33, 659.25, 587.33,
+      ];
+
+      function updateStatusUI(text, active) {
+        statusEl.textContent = text;
+        if (active && !isMuted) {
+          statusDot.className = "w-2 h-2 rounded-full bg-pink-400 status-dot-active";
+        } else if (isMuted) {
+          statusDot.className = "w-2 h-2 rounded-full bg-pink-300/35";
+        } else {
+          statusDot.className = "w-2 h-2 rounded-full bg-amber-400/75";
+        }
+      }
+
+      function updateMuteUI() {
+        if (isMuted) {
+          iconSoundOn.classList.add("hidden");
+          iconSoundOff.classList.remove("hidden");
+          muteLabel.textContent = "Suara: OFF";
+        } else {
+          iconSoundOn.classList.remove("hidden");
+          iconSoundOff.classList.add("hidden");
+          muteLabel.textContent = "Suara: ON";
+        }
+      }
+
+      function initAudioContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!audioCtx) {
+          audioCtx = new AudioCtx();
+          masterGain = audioCtx.createGain();
+          masterGain.gain.value = isMuted ? 0 : 0.32;
+          masterGain.connect(audioCtx.destination);
+        }
+        return audioCtx;
+      }
+
+      function playChordPad(freqs, duration) {
+        if (!audioCtx || !masterGain || audioCtx.state !== "running") return;
+        const now = audioCtx.currentTime;
+        freqs.forEach((freq) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(0.03, now + 0.45);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(now);
+          osc.stop(now + duration + 0.05);
+        });
+      }
+
+      function playArpNote(freq) {
+        if (!audioCtx || !masterGain || audioCtx.state !== "running") return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.055, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+
+        osc.connect(gain);
+        gain.connect(masterGain);
+        osc.start(now);
+        osc.stop(now + 0.9);
+      }
+
+      function startSynthLoop() {
+        if (synthInterval || isUsingCustomMp3) return;
+        const ctxAudio = initAudioContext();
+        if (!ctxAudio) return;
+
+        synthInterval = window.setInterval(() => {
+          if (!audioCtx || audioCtx.state !== "running" || isUsingCustomMp3 || isMuted) return;
+          if (synthStep % 4 === 0) {
+            const chordIdx = Math.floor(synthStep / 4) % CHORDS.length;
+            playChordPad(CHORDS[chordIdx], 2.15);
+          }
+          playArpNote(ARPEGGIO[synthStep % ARPEGGIO.length]);
+          synthStep++;
+        }, 520);
+      }
+
+      function stopSynthLoop() {
+        if (synthInterval) {
+          clearInterval(synthInterval);
+          synthInterval = null;
+        }
+      }
+
+      // Fallback to built-in synth if the remote MP3 fails to load
+      customAudio.addEventListener("error", () => {
+        if (!isUsingCustomMp3) return;
+        isUsingCustomMp3 = false;
+        updateStatusUI("MP3 gagal, memakai melodi", false);
+        tryAutoplay();
+      });
+
+      async function tryAutoplay() {
+        if (isUsingCustomMp3) {
+          try {
+            customAudio.muted = isMuted;
+            await customAudio.play();
+            updateStatusUI(isMuted ? "Musik dimute" : "Memutar musik...", !isMuted);
+            return true;
+          } catch {
+            updateStatusUI("Sentuh layar untuk memutar musik", false);
+            return false;
+          }
+        }
+
+        const ctxAudio = initAudioContext();
+        if (!ctxAudio) {
+          updateStatusUI("Web Audio tidak didukung", false);
+          return false;
+        }
+
+        try {
+          if (ctxAudio.state === "suspended") {
+            await ctxAudio.resume();
+          }
+        } catch {
+          // Browser blocked autoplay until first user gesture
+        }
+
+        startSynthLoop();
+
+        if (ctxAudio.state === "running") {
+          updateStatusUI(isMuted ? "Melodi dimute" : "Melodi romantis aktif", !isMuted);
+          return true;
+        } else {
+          updateStatusUI("Sentuh layar untuk suara", false);
+          return false;
+        }
+      }
+
+      function bindFirstGestureUnlock() {
+        const unlock = async () => {
+          if (isUsingCustomMp3) {
+            try {
+              customAudio.muted = isMuted;
+              await customAudio.play();
+              updateStatusUI(isMuted ? "Musik dimute" : "Memutar musik...", !isMuted);
+            } catch {
+              // ignore
+            }
+          } else {
+            const ctxAudio = initAudioContext();
+            if (ctxAudio && ctxAudio.state === "suspended") {
+              try {
+                await ctxAudio.resume();
+              } catch {
+                // ignore
+              }
+            }
+            startSynthLoop();
+            if (ctxAudio && ctxAudio.state === "running") {
+              updateStatusUI(isMuted ? "Melodi dimute" : "Melodi romantis aktif", !isMuted);
+            }
+          }
+          window.removeEventListener("pointerdown", unlock);
+          window.removeEventListener("keydown", unlock);
+        };
+
+        window.addEventListener("pointerdown", unlock, { once: true });
+        window.addEventListener("keydown", unlock, { once: true });
+      }
+
+      muteBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        isMuted = !isMuted;
+        updateMuteUI();
+
+        if (masterGain && audioCtx) {
+          masterGain.gain.setTargetAtTime(isMuted ? 0 : 0.32, audioCtx.currentTime, 0.05);
+        }
+        if (isUsingCustomMp3) {
+          customAudio.muted = isMuted;
+          updateStatusUI(isMuted ? "Musik dimute" : "Memutar musik...", !isMuted);
+        } else if (audioCtx && audioCtx.state === "running") {
+          updateStatusUI(isMuted ? "Melodi dimute" : "Melodi romantis aktif", !isMuted);
+        }
+      });
+
+      mp3Input.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+
+        if (customObjectUrl) {
+          URL.revokeObjectURL(customObjectUrl);
+        }
+        customObjectUrl = URL.createObjectURL(file);
+        customAudio.src = customObjectUrl;
+        customAudio.muted = isMuted;
+        isUsingCustomMp3 = true;
+        stopSynthLoop();
+
+        try {
+          await customAudio.play();
+          updateStatusUI(
+            isMuted ? "MP3 dimute" : `MP3: ${file.name.slice(0, 18)}`,
+            !isMuted
+          );
+        } catch {
+          updateStatusUI("Sentuh layar untuk memutar MP3", false);
+        }
+      });
+
+      // ============================================================
+      // Particle System (Distinct Parametric Heart Silhouette)
+      // ============================================================
+
+      class LoveParticle {
+        constructor(tx, ty, isOutline) {
+          this.tx = tx;
+          this.ty = ty;
+          this.isOutline = isOutline;
+
+          const angle = Math.random() * Math.PI * 2;
+          const spread = Math.max(width, height);
+          const dist = Math.random() * spread * 0.45 + spread * 0.25;
+          this.x = cx + Math.cos(angle) * dist;
+          this.y = cy + Math.sin(angle) * dist;
+
+          this.vx = 0;
+          this.vy = 0;
+          this.color = isOutline
+            ? COLORS[Math.random() < 0.5 ? 0 : 2]
+            : COLORS[Math.floor(Math.random() * COLORS.length)];
+          this.alpha = isOutline ? 255 : 215;
+          this.delay = isOutline
+            ? Math.random() * 0.9
+            : 0.15 + Math.random() * 1.25;
+        }
+
+        explode(power = 1.0) {
+          const dx = this.x - cx;
+          const dy = this.y - cy;
+          const dist = Math.hypot(dx, dy);
+          let nx, ny;
+
+          if (dist < 1e-4) {
+            const ang = Math.random() * Math.PI * 2;
+            nx = Math.cos(ang);
+            ny = Math.sin(ang);
+          } else {
+            nx = dx / dist;
+            ny = dy / dist;
+          }
+
+          const speed = (4.2 + Math.random() * 9.8) * power;
+          this.vx = nx * speed + (Math.random() * 2.8 - 1.4);
+          this.vy = ny * speed + (Math.random() * 2.8 - 1.4);
+        }
+
+        update(phase, elapsed, dt) {
+          if (phase === "gather") {
+            if (elapsed < this.delay) return;
+            const stiffness = this.isOutline ? 5.6 : 4.8;
+            const ax = (this.tx - this.x) * stiffness;
+            const ay = (this.ty - this.y) * stiffness;
+            this.vx = (this.vx + ax * dt) * 0.84;
+            this.vy = (this.vy + ay * dt) * 0.84;
+            this.x += this.vx * dt * 60;
+            this.y += this.vy * dt * 60;
+          } else if (phase === "explode") {
+            this.x += this.vx * dt * 60;
+            this.y += this.vy * dt * 60;
+            this.vx *= 0.986;
+            this.vy *= 0.986;
+            this.alpha = Math.max(45, this.alpha - 14 * dt);
+          }
+        }
+      }
+
+      // ============================================================
+      // Scene State & Responsive Sizing
+      // ============================================================
+
+      let state = "start";
+      let timer = 0;
+      let heartAlpha = 0;
+      let flashTimer = 0;
+      let nextFlashAt = 4.2;
+      let particles = [];
+      let loveFontSize = 11;
+
+      function computeHeartScale() {
+        const isPortrait = height > width;
+        const widthFactor = isPortrait ? 0.86 : 0.62;
+        const heightFactor = isPortrait ? 0.62 : 0.74;
+        const maxScaleByWidth = (width * widthFactor) / 32;
+        const maxScaleByHeight = (height * heightFactor) / 30;
+        return Math.min(maxScaleByWidth, maxScaleByHeight);
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        width = rect.width || window.innerWidth;
+        height = rect.height || window.innerHeight;
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        cx = width * 0.5;
+        cy = height * (height > width ? 0.48 : 0.5);
+        heartScale = computeHeartScale();
+        loveFontSize = Math.max(9, Math.min(15, Math.floor(heartScale * 0.9)));
+
+        if (state !== "start" && particles.length > 0) {
+          spawnParticles(450, state === "gather");
+        }
+      }
+
+      function spawnParticles(targetCount = 450, instant = false) {
+        particles = [];
+
+        const outlineCount = 130;
+        for (let i = 0; i < outlineCount; i++) {
+          const t = (i / outlineCount) * Math.PI * 2;
+          const [tx, ty] = heartPoint(t, heartScale, cx, cy);
+          const p = new LoveParticle(tx, ty, true);
+          if (instant) {
+            p.x = tx;
+            p.y = ty;
+            p.delay = 0;
+          }
+          particles.push(p);
+        }
+
+        const rings = [
+          { r: 0.87, count: 96 },
+          { r: 0.72, count: 78 },
+          { r: 0.56, count: 60 },
+          { r: 0.40, count: 44 },
+          { r: 0.25, count: 28 },
+          { r: 0.12, count: 14 },
+        ];
+
+        for (const ring of rings) {
+          const angleOffset = ring.r * 2.1;
+          for (let i = 0; i < ring.count; i++) {
+            const t = (i / ring.count) * Math.PI * 2 + angleOffset;
+            const jitter = (Math.random() - 0.5) * 0.04;
+            const [tx, ty] = heartPoint(t, heartScale * (ring.r + jitter), cx, cy);
+            const p = new LoveParticle(tx, ty, false);
+            if (instant) {
+              p.x = tx;
+              p.y = ty;
+              p.delay = 0;
+            }
+            particles.push(p);
+          }
+        }
+
+        while (particles.length < targetCount) {
+          const t = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random() * 0.92);
+          const [tx, ty] = heartPoint(t, heartScale * r, cx, cy);
+          const p = new LoveParticle(tx, ty, false);
+          if (instant) {
+            p.x = tx;
+            p.y = ty;
+            p.delay = 0;
+          }
+          particles.push(p);
+        }
+      }
+
+      function triggerAction() {
+        if (state === "start") {
+          state = "gather";
+          timer = 0;
+          heartAlpha = 26;
+          spawnParticles(450, false);
+        } else if (state === "gather") {
+          state = "explode";
+          timer = 0;
+          flashTimer = 0.18;
+          nextFlashAt = 4.2;
+          particles.forEach((p) => p.explode(1.15));
+        } else if (state === "explode") {
+          flashTimer = 0.25;
+          nextFlashAt = timer + 4.2;
+          particles.forEach((p) => p.explode(0.85));
+        }
+      }
+
+      function resetScene() {
+        state = "start";
+        timer = 0;
+        heartAlpha = 0;
+        flashTimer = 0;
+        nextFlashAt = 4.2;
+        particles = [];
+      }
+
+      window.addEventListener("resize", resize);
+      window.addEventListener("orientationchange", () => {
+        setTimeout(resize, 120);
+      });
+
+      canvas.addEventListener("pointerdown", triggerAction);
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetScene();
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "r" || e.key === "R") {
+          resetScene();
+        } else if (e.code === "Space") {
+          e.preventDefault();
+          triggerAction();
+        }
+      });
+
+      resize();
+      updateMuteUI();
+      bindFirstGestureUnlock();
+      tryAutoplay();
+
+      // ============================================================
+      // Main Animation Loop (60fps)
+      // ============================================================
+
+      let lastTime = performance.now();
+
+      function loop(now) {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, width, height);
+
+        if (state === "start") {
+          const breathe = 0.96 + 0.04 * Math.sin(now * 0.003);
+          const titleSize = Math.max(44, Math.min(92, Math.floor(Math.min(width, height) * 0.14)));
+          const subSize = Math.max(16, Math.min(28, Math.floor(Math.min(width, height) * 0.042)));
+
+          ctx.save();
+          ctx.translate(cx, cy - 16);
+          ctx.scale(breathe, breathe);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.shadowColor = "rgba(248, 112, 156, 0.55)";
+          ctx.shadowBlur = 26;
+          ctx.fillStyle = "rgb(248, 112, 156)";
+          ctx.font = `bold ${titleSize}px Arial, sans-serif`;
+          ctx.fillText("START", 0, 0);
+          ctx.restore();
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgb(196, 82, 122)";
+          ctx.font = `${subSize}px Arial, sans-serif`;
+          ctx.fillText("tap to send love", cx, cy + titleSize * 0.52);
+        } else {
+          timer += dt;
+          let scaleFactor = heartScale;
+
+          if (state === "gather") {
+            heartAlpha = Math.min(62, heartAlpha + 10 * dt);
+            if (timer >= 7.0) {
+              state = "explode";
+              timer = 0;
+              flashTimer = 0.18;
+              nextFlashAt = 4.2;
+              particles.forEach((p) => p.explode(1.05));
+            }
+          } else if (state === "explode") {
+            const pulse = (Math.sin(timer * 3.0) + 1.0) * 0.5;
+            heartAlpha = 70 + pulse * 95;
+            scaleFactor = heartScale * (1.0 + pulse * 0.06);
+            if (timer >= nextFlashAt) {
+              flashTimer = 0.24;
+              nextFlashAt = timer + 4.2;
+            }
+          }
+
+          if (flashTimer > 0) {
+            flashTimer = Math.max(0, flashTimer - dt);
+          }
+
+          ctx.beginPath();
+          for (let i = 0; i < baseHeartPoly.length; i++) {
+            const px = cx + baseHeartPoly[i][0] * scaleFactor;
+            const py = cy + baseHeartPoly[i][1] * scaleFactor;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+
+          if (flashTimer > 0) {
+            ctx.fillStyle = "rgba(236, 18, 66, 0.88)";
+          } else {
+            ctx.fillStyle = `rgba(115, 16, 46, ${(heartAlpha / 255).toFixed(3)})`;
+          }
+          ctx.fill();
+
+          for (let i = 0; i < particles.length; i++) {
+            particles[i].update(state, timer, dt);
+          }
+
+          if (state === "explode") {
+            ctx.strokeStyle = "rgba(155, 24, 64, 0.22)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let i = 0; i < particles.length; i++) {
+              ctx.moveTo(cx, cy);
+              ctx.lineTo(particles[i].x, particles[i].y);
+            }
+            ctx.stroke();
+          }
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = `bold ${loveFontSize}px Arial, sans-serif`;
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            if (state === "gather" && timer < p.delay) continue;
+            const [r, g, b] = p.color;
+            ctx.fillStyle = `rgba(${r},${g},${b},${(p.alpha / 255).toFixed(3)})`;
+            ctx.fillText("iloveyou", p.x, p.y);
+          }
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      window.onload = function () {
+        requestAnimationFrame(loop);
+      };
+    })();
+  </script>
+</body>
+</html>
