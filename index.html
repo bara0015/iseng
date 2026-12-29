@@ -73,7 +73,7 @@
   </style>
 </head>
 <body class="bg-black text-pink-200 overflow-hidden">
-  <!-- Full-screen Canvas for Love Touch animation -->
+  <!-- Full-screen Canvas for Love Touch + Stipple Portrait animation -->
   <canvas id="scene"></canvas>
 
   <!-- Tiny subtle reset button (top-right, safe-area aware) -->
@@ -103,6 +103,9 @@
   <script>
     (function () {
       "use strict";
+
+      const PORTRAIT_URL =
+        "https://raw.githubusercontent.com/bara0015/iseng/c727836a6909d5e236f4bd671493a8079f67d75d/IMG_4019.jpeg";
 
       const canvas = document.getElementById("scene");
       const ctx = canvas.getContext("2d");
@@ -295,7 +298,162 @@
       }
 
       // ============================================================
-      // Particle System (Distinct Parametric Heart Silhouette)
+      // Seeded PRNG & Stipple Portrait Sampling (from Python logic)
+      // ============================================================
+
+      function createSeededRng(seed = 42) {
+        let s = seed >>> 0;
+        return () => {
+          s = (s + 0x6d2b79f5) >>> 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0 + 1e-6)));
+        return t * t * (3.0 - 2.0 * t);
+      }
+
+      let portraitImg = null;
+      let portraitLoaded = false;
+      let portraitError = false;
+      let portraitData = null;
+
+      function loadPortraitImage() {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          portraitImg = img;
+          portraitLoaded = true;
+          portraitError = false;
+          if (width > 0 && height > 0) {
+            portraitData = buildPortraitPoints(img, width, height);
+          }
+        };
+        img.onerror = () => {
+          portraitError = true;
+        };
+        img.src = PORTRAIT_URL;
+      }
+
+      function buildPortraitPoints(img, w, h, seed = 42) {
+        const rng = createSeededRng(seed);
+
+        // Crop tengah sesuai rasio layar
+        const imgW = img.naturalWidth || img.width;
+        const imgH = img.naturalHeight || img.height;
+        const targetRatio = w / h;
+        const srcRatio = imgW / imgH;
+
+        let sxCrop = 0, syCrop = 0, swCrop = imgW, shCrop = imgH;
+        if (srcRatio > targetRatio) {
+          swCrop = Math.floor(imgH * targetRatio);
+          sxCrop = Math.floor((imgW - swCrop) / 2);
+        } else {
+          shCrop = Math.floor(imgW / targetRatio);
+          syCrop = Math.floor((imgH - shCrop) / 2);
+        }
+
+        // Canvas offscreen untuk grayscale + contrast boost
+        const off = document.createElement("canvas");
+        off.width = Math.max(1, Math.floor(w));
+        off.height = Math.max(1, Math.floor(h));
+        const octx = off.getContext("2d", { willReadFrequently: true });
+        octx.fillStyle = "#000000";
+        octx.fillRect(0, 0, off.width, off.height);
+
+        const rw = Math.floor(off.width * 0.92);
+        const rh = Math.floor(off.height * 0.62);
+        const ox = Math.floor((off.width - rw) / 2);
+        const oy = Math.floor(off.height * 0.22);
+        octx.drawImage(img, sxCrop, syCrop, swCrop, shCrop, ox, oy, rw, rh);
+
+        const rgba = octx.getImageData(0, 0, off.width, off.height).data;
+        const totalPx = off.width * off.height;
+        const arr = new Float32Array(totalPx);
+        const cdf = new Float64Array(totalPx);
+
+        let sum = 0;
+        for (let i = 0; i < totalPx; i++) {
+          const idx = i * 4;
+          const lum = (0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2]) / 255;
+          let v = (lum - 0.12) * 1.35;
+          v = v < 0 ? 0 : v > 1 ? 1 : v;
+          v = Math.pow(v, 0.85);
+          arr[i] = v;
+          sum += v;
+          cdf[i] = sum;
+        }
+
+        if (sum <= 1e-6) return null;
+
+        // Jumlah partikel adaptif agar tetap halus di browser
+        const numParticles = Math.min(18000, Math.max(8000, Math.floor((w * h) / 65)));
+
+        const sx = new Float32Array(numParticles);
+        const sy = new Float32Array(numParticles);
+        const tx = new Float32Array(numParticles);
+        const ty = new Float32Array(numParticles);
+        const delays = new Float32Array(numParticles);
+        const shades = new Uint8Array(numParticles);
+        const sizes = new Uint8Array(numParticles);
+        const phase = new Float32Array(numParticles);
+        const amp = new Float32Array(numParticles);
+
+        for (let i = 0; i < numParticles; i++) {
+          const r = rng() * sum;
+          // Binary search CDF
+          let lo = 0, hi = totalPx - 1;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (cdf[mid] < r) lo = mid + 1;
+            else hi = mid;
+          }
+
+          const py0 = Math.floor(lo / off.width);
+          const px0 = lo % off.width;
+
+          let x = px0 + (rng() * 2.4 - 1.2);
+          let y = py0 + (rng() * 2.4 - 1.2);
+          x = Math.max(0, Math.min(off.width - 1, x));
+          y = Math.max(0, Math.min(off.height - 1, y));
+
+          const b = arr[Math.floor(y) * off.width + Math.floor(x)];
+          tx[i] = x;
+          ty[i] = y;
+          sizes[i] = Math.max(1, Math.min(3, Math.floor(1 + b * 2.2)));
+          shades[i] = Math.max(90, Math.min(255, Math.floor(90 + b * 165)));
+
+          sx[i] = rng() * (off.width - 1);
+          sy[i] = rng() * (off.height - 1);
+
+          const d = (x / off.width) * 0.25 + rng() * 0.25;
+          delays[i] = Math.max(0, Math.min(0.45, d));
+
+          phase[i] = rng() * Math.PI * 2;
+          amp[i] = 0.4 + rng() * 1.4;
+        }
+
+        return {
+          width: off.width,
+          height: off.height,
+          numParticles,
+          sx,
+          sy,
+          tx,
+          ty,
+          delays,
+          shades,
+          sizes,
+          phase,
+          amp,
+        };
+      }
+
+      // ============================================================
+      // Heart Particle System
       // ============================================================
 
       class LoveParticle {
@@ -356,10 +514,9 @@
             this.y += this.vy * dt * 60;
             this.vx *= 0.986;
             this.vy *= 0.986;
-            // Fade out smoothly so text disappears before the 5s pause
-            const fadeRate = elapsed > 3.2 ? 120 : 28;
+            const fadeRate = elapsed > 2.4 ? 180 : 45;
             this.alpha = Math.max(0, this.alpha - fadeRate * dt);
-          } else if (phase === "pause") {
+          } else if (phase === "pause" || phase === "portrait") {
             this.alpha = 0;
           }
         }
@@ -369,10 +526,12 @@
       // Scene State & Responsive Sizing
       // ============================================================
 
-      const PAUSE_DURATION = 5.0; // 5 seconds without "iloveyou" text
-      const EXPLODE_DURATION = 6.5;
+      const PAUSE_DURATION = 5.0; // Jeda 5 detik setelah love hilang
+      const EXPLODE_DURATION = 4.2;
+      const PORTRAIT_DURATION = 8.0;
 
-      let state = "start"; // start -> gather -> explode -> pause (loops back to gather)
+      // start -> gather -> explode -> pause (5s) -> portrait
+      let state = "start";
       let timer = 0;
       let heartAlpha = 0;
       let flashTimer = 0;
@@ -404,7 +563,11 @@
         heartScale = computeHeartScale();
         loveFontSize = Math.max(9, Math.min(15, Math.floor(heartScale * 0.9)));
 
-        if (state !== "start" && particles.length > 0) {
+        if (portraitLoaded && portraitImg) {
+          portraitData = buildPortraitPoints(portraitImg, width, height);
+        }
+
+        if ((state === "gather" || state === "explode") && particles.length > 0) {
           spawnParticles(450, state === "gather");
         }
       }
@@ -473,6 +636,16 @@
         spawnParticles(450, false);
       }
 
+      function startPortraitPhase() {
+        state = "portrait";
+        timer = 0;
+        heartAlpha = 0;
+        flashTimer = 0;
+        if (portraitLoaded && portraitImg && !portraitData) {
+          portraitData = buildPortraitPoints(portraitImg, width, height);
+        }
+      }
+
       function triggerAction() {
         if (state === "start") {
           startGatherCycle();
@@ -489,7 +662,9 @@
             p.alpha = 0;
           });
         } else if (state === "pause") {
-          startGatherCycle();
+          startPortraitPhase();
+        } else if (state === "portrait") {
+          resetScene();
         }
       }
 
@@ -522,6 +697,7 @@
         }
       });
 
+      loadPortraitImage();
       resize();
       bindFirstGestureUnlock();
       tryAutoplay();
@@ -531,6 +707,54 @@
       // ============================================================
 
       let lastTime = performance.now();
+
+      function renderPortraitFrame(elapsed) {
+        if (!portraitData) {
+          ctx.fillStyle = "rgba(255, 190, 210, 0.72)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = "16px Arial, sans-serif";
+          ctx.fillText(
+            portraitError ? "Gagal memuat foto stipple" : "Menyiapkan stipple portrait...",
+            cx,
+            cy
+          );
+          return;
+        }
+
+        const t = Math.min(1, elapsed / PORTRAIT_DURATION);
+        const gatherProgress = smoothstep(0.0, 0.55, t);
+        const driftStrength = smoothstep(0.35, 1.0, t);
+
+        const {
+          numParticles,
+          sx,
+          sy,
+          tx,
+          ty,
+          delays,
+          shades,
+          sizes,
+          phase,
+          amp,
+        } = portraitData;
+
+        for (let i = 0; i < numParticles; i++) {
+          const localT = Math.max(0, Math.min(1, (gatherProgress - delays[i]) / 0.55));
+          const ease = localT * localT * (3.0 - 2.0 * localT);
+
+          const dx = Math.sin(t * Math.PI * 4.0 + phase[i]) * amp[i] * driftStrength;
+          const dy = Math.cos(t * Math.PI * 3.4 + phase[i]) * amp[i] * driftStrength;
+
+          const px = sx[i] + (tx[i] - sx[i]) * ease + dx;
+          const py = sy[i] + (ty[i] - sy[i]) * ease + dy;
+
+          const s = shades[i];
+          ctx.fillStyle = `rgb(${s},${s},${s})`;
+          const sz = sizes[i];
+          ctx.fillRect(px, py, sz, sz);
+        }
+      }
 
       function loop(now) {
         const dt = Math.min((now - lastTime) / 1000, 0.05);
@@ -561,13 +785,16 @@
           ctx.fillStyle = "rgb(196, 82, 122)";
           ctx.font = `${subSize}px Arial, sans-serif`;
           ctx.fillText("tap to send love", cx, cy + titleSize * 0.52);
+        } else if (state === "portrait") {
+          timer += dt;
+          renderPortraitFrame(timer);
         } else {
           timer += dt;
           let scaleFactor = heartScale;
 
           if (state === "gather") {
             heartAlpha = Math.min(62, heartAlpha + 10 * dt);
-            if (timer >= 7.0) {
+            if (timer >= 6.5) {
               state = "explode";
               timer = 0;
               flashTimer = 0.18;
@@ -587,10 +814,10 @@
               timer = 0;
             }
           } else if (state === "pause") {
-            const fadeProgress = Math.min(1, timer / 1.5);
+            const fadeProgress = Math.min(1, timer / 1.2);
             heartAlpha = Math.max(0, 70 * (1 - fadeProgress));
             if (timer >= PAUSE_DURATION) {
-              startGatherCycle();
+              startPortraitPhase();
             }
           }
 
