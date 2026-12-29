@@ -97,7 +97,6 @@
     loop
     preload="auto"
     playsinline
-    crossorigin="anonymous"
   ></audio>
 
   <script>
@@ -108,7 +107,7 @@
         "https://raw.githubusercontent.com/bara0015/iseng/c727836a6909d5e236f4bd671493a8079f67d75d/IMG_4019.jpeg";
 
       const canvas = document.getElementById("scene");
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { alpha: false });
 
       const resetBtn = document.getElementById("reset-btn");
       const customAudio = document.getElementById("custom-audio");
@@ -298,7 +297,7 @@
       }
 
       // ============================================================
-      // Seeded PRNG & Stipple Portrait Sampling (from Python logic)
+      // Seeded PRNG & Colored Stipple Portrait Sampling
       // ============================================================
 
       function createSeededRng(seed = 42) {
@@ -338,10 +337,13 @@
         img.src = PORTRAIT_URL;
       }
 
+      function clampByte(v) {
+        return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+      }
+
       function buildPortraitPoints(img, w, h, seed = 42) {
         const rng = createSeededRng(seed);
 
-        // Crop tengah sesuai rasio layar
         const imgW = img.naturalWidth || img.width;
         const imgH = img.naturalHeight || img.height;
         const targetRatio = w / h;
@@ -356,7 +358,6 @@
           syCrop = Math.floor((imgH - shCrop) / 2);
         }
 
-        // Canvas offscreen untuk grayscale + contrast boost
         const off = document.createElement("canvas");
         off.width = Math.max(1, Math.floor(w));
         off.height = Math.max(1, Math.floor(h));
@@ -372,43 +373,45 @@
 
         const rgba = octx.getImageData(0, 0, off.width, off.height).data;
         const totalPx = off.width * off.height;
-        const arr = new Float32Array(totalPx);
+        const weights = new Float32Array(totalPx);
         const cdf = new Float64Array(totalPx);
 
         let sum = 0;
         for (let i = 0; i < totalPx; i++) {
           const idx = i * 4;
-          const lum = (0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2]) / 255;
-          let v = (lum - 0.12) * 1.35;
-          v = v < 0 ? 0 : v > 1 ? 1 : v;
-          v = Math.pow(v, 0.85);
-          arr[i] = v;
-          sum += v;
+          const r = rgba[idx];
+          const g = rgba[idx + 1];
+          const b = rgba[idx + 2];
+          // Sampling weight prioritizes detail & contrast while keeping darker/colored areas visible
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const weight = 0.25 + Math.pow(lum, 0.75) * 1.15;
+          weights[i] = weight;
+          sum += weight;
           cdf[i] = sum;
         }
 
         if (sum <= 1e-6) return null;
 
-        // Jumlah partikel adaptif agar tetap halus di browser
-        const numParticles = Math.min(18000, Math.max(8000, Math.floor((w * h) / 65)));
+        const numParticles = Math.min(14000, Math.max(6000, Math.floor((w * h) / 80)));
 
         const sx = new Float32Array(numParticles);
         const sy = new Float32Array(numParticles);
         const tx = new Float32Array(numParticles);
         const ty = new Float32Array(numParticles);
         const delays = new Float32Array(numParticles);
-        const shades = new Uint8Array(numParticles);
         const sizes = new Uint8Array(numParticles);
         const phase = new Float32Array(numParticles);
         const amp = new Float32Array(numParticles);
 
+        // Quantize RGB to 32-step buckets (8x8x8 = 512 max buckets) to preserve photo 2 colors smoothly
+        const buckets = new Map();
+
         for (let i = 0; i < numParticles; i++) {
-          const r = rng() * sum;
-          // Binary search CDF
+          const rRand = rng() * sum;
           let lo = 0, hi = totalPx - 1;
           while (lo < hi) {
             const mid = (lo + hi) >> 1;
-            if (cdf[mid] < r) lo = mid + 1;
+            if (cdf[mid] < rRand) lo = mid + 1;
             else hi = mid;
           }
 
@@ -420,11 +423,35 @@
           x = Math.max(0, Math.min(off.width - 1, x));
           y = Math.max(0, Math.min(off.height - 1, y));
 
-          const b = arr[Math.floor(y) * off.width + Math.floor(x)];
+          const px = Math.floor(x);
+          const py = Math.floor(y);
+          const pIdx = (py * off.width + px) * 4;
+
+          const rawR = rgba[pIdx];
+          const rawG = rgba[pIdx + 1];
+          const rawB = rgba[pIdx + 2];
+
+          // Gentle saturation & brightness lift so colored stipple reads clearly on black
+          const lum = (0.299 * rawR + 0.587 * rawG + 0.114 * rawB) / 255;
+          const rCol = clampByte(rawR * 1.08 + 8);
+          const gCol = clampByte(rawG * 1.06 + 6);
+          const bCol = clampByte(rawB * 1.08 + 8);
+
+          const qr = Math.min(255, Math.round(rCol / 32) * 32);
+          const qg = Math.min(255, Math.round(gCol / 32) * 32);
+          const qb = Math.min(255, Math.round(bCol / 32) * 32);
+          const key = `${qr},${qg},${qb}`;
+
+          let list = buckets.get(key);
+          if (!list) {
+            list = { style: `rgb(${qr},${qg},${qb})`, indices: [] };
+            buckets.set(key, list);
+          }
+          list.indices.push(i);
+
           tx[i] = x;
           ty[i] = y;
-          sizes[i] = Math.max(1, Math.min(3, Math.floor(1 + b * 2.2)));
-          shades[i] = Math.max(90, Math.min(255, Math.floor(90 + b * 165)));
+          sizes[i] = Math.max(1, Math.min(3, Math.floor(1.4 + lum * 1.6)));
 
           sx[i] = rng() * (off.width - 1);
           sy[i] = rng() * (off.height - 1);
@@ -440,12 +467,12 @@
           width: off.width,
           height: off.height,
           numParticles,
+          buckets,
           sx,
           sy,
           tx,
           ty,
           delays,
-          shades,
           sizes,
           phase,
           amp,
@@ -526,11 +553,10 @@
       // Scene State & Responsive Sizing
       // ============================================================
 
-      const PAUSE_DURATION = 5.0; // Jeda 5 detik setelah love hilang
+      const PAUSE_DURATION = 5.0;
       const EXPLODE_DURATION = 4.2;
       const PORTRAIT_DURATION = 8.0;
 
-      // start -> gather -> explode -> pause (5s) -> portrait
       let state = "start";
       let timer = 0;
       let heartAlpha = 0;
@@ -538,6 +564,7 @@
       let nextFlashAt = 4.2;
       let particles = [];
       let loveFontSize = 11;
+      let rafId = null;
 
       function computeHeartScale() {
         const isPortrait = height > width;
@@ -636,6 +663,16 @@
         spawnParticles(450, false);
       }
 
+      function enterPausePhase() {
+        state = "pause";
+        timer = 0;
+        heartAlpha = 0;
+        flashTimer = 0;
+        particles.forEach((p) => {
+          p.alpha = 0;
+        });
+      }
+
       function startPortraitPhase() {
         state = "portrait";
         timer = 0;
@@ -656,11 +693,7 @@
           nextFlashAt = 4.2;
           particles.forEach((p) => p.explode(1.15));
         } else if (state === "explode") {
-          state = "pause";
-          timer = 0;
-          particles.forEach((p) => {
-            p.alpha = 0;
-          });
+          enterPausePhase();
         } else if (state === "pause") {
           startPortraitPhase();
         } else if (state === "portrait") {
@@ -700,7 +733,6 @@
       loadPortraitImage();
       resize();
       bindFirstGestureUnlock();
-      tryAutoplay();
 
       // ============================================================
       // Main Animation Loop (60fps)
@@ -726,34 +758,24 @@
         const gatherProgress = smoothstep(0.0, 0.55, t);
         const driftStrength = smoothstep(0.35, 1.0, t);
 
-        const {
-          numParticles,
-          sx,
-          sy,
-          tx,
-          ty,
-          delays,
-          shades,
-          sizes,
-          phase,
-          amp,
-        } = portraitData;
+        const { buckets, sx, sy, tx, ty, delays, sizes, phase, amp } = portraitData;
 
-        for (let i = 0; i < numParticles; i++) {
-          const localT = Math.max(0, Math.min(1, (gatherProgress - delays[i]) / 0.55));
-          const ease = localT * localT * (3.0 - 2.0 * localT);
+        buckets.forEach(({ style, indices }) => {
+          ctx.fillStyle = style;
+          for (let k = 0; k < indices.length; k++) {
+            const i = indices[k];
+            const localT = Math.max(0, Math.min(1, (gatherProgress - delays[i]) / 0.55));
+            const ease = localT * localT * (3.0 - 2.0 * localT);
 
-          const dx = Math.sin(t * Math.PI * 4.0 + phase[i]) * amp[i] * driftStrength;
-          const dy = Math.cos(t * Math.PI * 3.4 + phase[i]) * amp[i] * driftStrength;
+            const dx = Math.sin(t * Math.PI * 4.0 + phase[i]) * amp[i] * driftStrength;
+            const dy = Math.cos(t * Math.PI * 3.4 + phase[i]) * amp[i] * driftStrength;
 
-          const px = sx[i] + (tx[i] - sx[i]) * ease + dx;
-          const py = sy[i] + (ty[i] - sy[i]) * ease + dy;
-
-          const s = shades[i];
-          ctx.fillStyle = `rgb(${s},${s},${s})`;
-          const sz = sizes[i];
-          ctx.fillRect(px, py, sz, sz);
-        }
+            const px = sx[i] + (tx[i] - sx[i]) * ease + dx;
+            const py = sy[i] + (ty[i] - sy[i]) * ease + dy;
+            const sz = sizes[i];
+            ctx.fillRect(px, py, sz, sz);
+          }
+        });
       }
 
       function loop(now) {
@@ -810,12 +832,10 @@
               nextFlashAt = timer + 4.2;
             }
             if (timer >= EXPLODE_DURATION) {
-              state = "pause";
-              timer = 0;
+              enterPausePhase();
             }
           } else if (state === "pause") {
-            const fadeProgress = Math.min(1, timer / 1.2);
-            heartAlpha = Math.max(0, 70 * (1 - fadeProgress));
+            heartAlpha = 0;
             if (timer >= PAUSE_DURATION) {
               startPortraitPhase();
             }
@@ -825,7 +845,6 @@
             flashTimer = Math.max(0, flashTimer - dt);
           }
 
-          // Subtle translucent heart backdrop
           if (heartAlpha > 0.5 || flashTimer > 0) {
             ctx.beginPath();
             for (let i = 0; i < baseHeartPoly.length; i++) {
@@ -836,30 +855,15 @@
             }
             ctx.closePath();
 
-            if (flashTimer > 0) {
-              ctx.fillStyle = "rgba(236, 18, 66, 0.88)";
-            } else {
-              ctx.fillStyle = `rgba(115, 16, 46, ${(heartAlpha / 255).toFixed(3)})`;
-            }
+            ctx.fillStyle =
+              flashTimer > 0
+                ? "rgba(236, 18, 66, 0.88)"
+                : `rgba(115, 16, 46, ${(heartAlpha / 255).toFixed(3)})`;
             ctx.fill();
           }
 
           for (let i = 0; i < particles.length; i++) {
             particles[i].update(state, timer, dt);
-          }
-
-          if (state === "explode") {
-            const lineAlpha = Math.max(0, 0.22 * (1 - timer / EXPLODE_DURATION));
-            if (lineAlpha > 0.01) {
-              ctx.strokeStyle = `rgba(155, 24, 64, ${lineAlpha.toFixed(3)})`;
-              ctx.lineWidth = 1;
-              ctx.beginPath();
-              for (let i = 0; i < particles.length; i++) {
-                ctx.moveTo(cx, cy);
-                ctx.lineTo(particles[i].x, particles[i].y);
-              }
-              ctx.stroke();
-            }
           }
 
           if (state !== "pause") {
@@ -877,12 +881,16 @@
           }
         }
 
-        requestAnimationFrame(loop);
+        rafId = requestAnimationFrame(loop);
       }
 
-      window.onload = function () {
-        requestAnimationFrame(loop);
-      };
+      window.addEventListener("load", () => {
+        tryAutoplay();
+        if (!rafId) {
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(loop);
+        }
+      });
     })();
   </script>
 </body>
