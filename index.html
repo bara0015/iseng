@@ -73,7 +73,7 @@
   </style>
 </head>
 <body class="bg-black text-pink-200 overflow-hidden">
-  <!-- Full-screen Canvas for Love Touch + Stipple Portrait animation -->
+  <!-- Full-screen Canvas for Love Touch + Exact Portrait animation -->
   <canvas id="scene"></canvas>
 
   <!-- Tiny subtle reset button (top-right, safe-area aware) -->
@@ -297,39 +297,19 @@
       }
 
       // ============================================================
-      // Seeded PRNG & Colored Stipple Portrait Sampling
+      // Exact Portrait Image Loader & Reveal Animation
       // ============================================================
-
-      function createSeededRng(seed = 42) {
-        let s = seed >>> 0;
-        return () => {
-          s = (s + 0x6d2b79f5) >>> 0;
-          let t = Math.imul(s ^ (s >>> 15), 1 | s);
-          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        };
-      }
-
-      function smoothstep(edge0, edge1, x) {
-        const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0 + 1e-6)));
-        return t * t * (3.0 - 2.0 * t);
-      }
 
       let portraitImg = null;
       let portraitLoaded = false;
       let portraitError = false;
-      let portraitData = null;
 
       function loadPortraitImage() {
         const img = new Image();
-        img.crossOrigin = "anonymous";
         img.onload = () => {
           portraitImg = img;
           portraitLoaded = true;
           portraitError = false;
-          if (width > 0 && height > 0) {
-            portraitData = buildPortraitPoints(img, width, height);
-          }
         };
         img.onerror = () => {
           portraitError = true;
@@ -337,146 +317,8 @@
         img.src = PORTRAIT_URL;
       }
 
-      function clampByte(v) {
-        return v < 0 ? 0 : v > 255 ? 255 : v | 0;
-      }
-
-      function buildPortraitPoints(img, w, h, seed = 42) {
-        const rng = createSeededRng(seed);
-
-        const imgW = img.naturalWidth || img.width;
-        const imgH = img.naturalHeight || img.height;
-        const targetRatio = w / h;
-        const srcRatio = imgW / imgH;
-
-        let sxCrop = 0, syCrop = 0, swCrop = imgW, shCrop = imgH;
-        if (srcRatio > targetRatio) {
-          swCrop = Math.floor(imgH * targetRatio);
-          sxCrop = Math.floor((imgW - swCrop) / 2);
-        } else {
-          shCrop = Math.floor(imgW / targetRatio);
-          syCrop = Math.floor((imgH - shCrop) / 2);
-        }
-
-        const off = document.createElement("canvas");
-        off.width = Math.max(1, Math.floor(w));
-        off.height = Math.max(1, Math.floor(h));
-        const octx = off.getContext("2d", { willReadFrequently: true });
-        octx.fillStyle = "#000000";
-        octx.fillRect(0, 0, off.width, off.height);
-
-        const rw = Math.floor(off.width * 0.92);
-        const rh = Math.floor(off.height * 0.62);
-        const ox = Math.floor((off.width - rw) / 2);
-        const oy = Math.floor(off.height * 0.22);
-        octx.drawImage(img, sxCrop, syCrop, swCrop, shCrop, ox, oy, rw, rh);
-
-        const rgba = octx.getImageData(0, 0, off.width, off.height).data;
-        const totalPx = off.width * off.height;
-        const weights = new Float32Array(totalPx);
-        const cdf = new Float64Array(totalPx);
-
-        let sum = 0;
-        for (let i = 0; i < totalPx; i++) {
-          const idx = i * 4;
-          const r = rgba[idx];
-          const g = rgba[idx + 1];
-          const b = rgba[idx + 2];
-          // Sampling weight prioritizes detail & contrast while keeping darker/colored areas visible
-          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-          const weight = 0.25 + Math.pow(lum, 0.75) * 1.15;
-          weights[i] = weight;
-          sum += weight;
-          cdf[i] = sum;
-        }
-
-        if (sum <= 1e-6) return null;
-
-        const numParticles = Math.min(14000, Math.max(6000, Math.floor((w * h) / 80)));
-
-        const sx = new Float32Array(numParticles);
-        const sy = new Float32Array(numParticles);
-        const tx = new Float32Array(numParticles);
-        const ty = new Float32Array(numParticles);
-        const delays = new Float32Array(numParticles);
-        const sizes = new Uint8Array(numParticles);
-        const phase = new Float32Array(numParticles);
-        const amp = new Float32Array(numParticles);
-
-        // Quantize RGB to 32-step buckets (8x8x8 = 512 max buckets) to preserve photo 2 colors smoothly
-        const buckets = new Map();
-
-        for (let i = 0; i < numParticles; i++) {
-          const rRand = rng() * sum;
-          let lo = 0, hi = totalPx - 1;
-          while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (cdf[mid] < rRand) lo = mid + 1;
-            else hi = mid;
-          }
-
-          const py0 = Math.floor(lo / off.width);
-          const px0 = lo % off.width;
-
-          let x = px0 + (rng() * 2.4 - 1.2);
-          let y = py0 + (rng() * 2.4 - 1.2);
-          x = Math.max(0, Math.min(off.width - 1, x));
-          y = Math.max(0, Math.min(off.height - 1, y));
-
-          const px = Math.floor(x);
-          const py = Math.floor(y);
-          const pIdx = (py * off.width + px) * 4;
-
-          const rawR = rgba[pIdx];
-          const rawG = rgba[pIdx + 1];
-          const rawB = rgba[pIdx + 2];
-
-          // Gentle saturation & brightness lift so colored stipple reads clearly on black
-          const lum = (0.299 * rawR + 0.587 * rawG + 0.114 * rawB) / 255;
-          const rCol = clampByte(rawR * 1.08 + 8);
-          const gCol = clampByte(rawG * 1.06 + 6);
-          const bCol = clampByte(rawB * 1.08 + 8);
-
-          const qr = Math.min(255, Math.round(rCol / 32) * 32);
-          const qg = Math.min(255, Math.round(gCol / 32) * 32);
-          const qb = Math.min(255, Math.round(bCol / 32) * 32);
-          const key = `${qr},${qg},${qb}`;
-
-          let list = buckets.get(key);
-          if (!list) {
-            list = { style: `rgb(${qr},${qg},${qb})`, indices: [] };
-            buckets.set(key, list);
-          }
-          list.indices.push(i);
-
-          tx[i] = x;
-          ty[i] = y;
-          sizes[i] = Math.max(1, Math.min(3, Math.floor(1.4 + lum * 1.6)));
-
-          sx[i] = rng() * (off.width - 1);
-          sy[i] = rng() * (off.height - 1);
-
-          const d = (x / off.width) * 0.25 + rng() * 0.25;
-          delays[i] = Math.max(0, Math.min(0.45, d));
-
-          phase[i] = rng() * Math.PI * 2;
-          amp[i] = 0.4 + rng() * 1.4;
-        }
-
-        return {
-          width: off.width,
-          height: off.height,
-          numParticles,
-          buckets,
-          sx,
-          sy,
-          tx,
-          ty,
-          delays,
-          sizes,
-          phase,
-          amp,
-        };
+      function easeOutCubic(x) {
+        return 1 - Math.pow(1 - x, 3);
       }
 
       // ============================================================
@@ -590,10 +432,6 @@
         heartScale = computeHeartScale();
         loveFontSize = Math.max(9, Math.min(15, Math.floor(heartScale * 0.9)));
 
-        if (portraitLoaded && portraitImg) {
-          portraitData = buildPortraitPoints(portraitImg, width, height);
-        }
-
         if ((state === "gather" || state === "explode") && particles.length > 0) {
           spawnParticles(450, state === "gather");
         }
@@ -678,9 +516,6 @@
         timer = 0;
         heartAlpha = 0;
         flashTimer = 0;
-        if (portraitLoaded && portraitImg && !portraitData) {
-          portraitData = buildPortraitPoints(portraitImg, width, height);
-        }
       }
 
       function triggerAction() {
@@ -741,41 +576,45 @@
       let lastTime = performance.now();
 
       function renderPortraitFrame(elapsed) {
-        if (!portraitData) {
+        if (!portraitLoaded || !portraitImg) {
           ctx.fillStyle = "rgba(255, 190, 210, 0.72)";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.font = "16px Arial, sans-serif";
           ctx.fillText(
-            portraitError ? "Gagal memuat foto stipple" : "Menyiapkan stipple portrait...",
+            portraitError ? "Gagal memuat foto" : "Menyiapkan foto...",
             cx,
             cy
           );
           return;
         }
 
-        const t = Math.min(1, elapsed / PORTRAIT_DURATION);
-        const gatherProgress = smoothstep(0.0, 0.55, t);
-        const driftStrength = smoothstep(0.35, 1.0, t);
+        const imgW = portraitImg.naturalWidth || portraitImg.width;
+        const imgH = portraitImg.naturalHeight || portraitImg.height;
+        const imgRatio = imgW / imgH;
 
-        const { buckets, sx, sy, tx, ty, delays, sizes, phase, amp } = portraitData;
+        // Fit full photo inside viewport without cropping faces or text
+        const maxW = width * 0.94;
+        const maxH = height * 0.84;
+        let drawW = maxW;
+        let drawH = drawW / imgRatio;
+        if (drawH > maxH) {
+          drawH = maxH;
+          drawW = drawH * imgRatio;
+        }
 
-        buckets.forEach(({ style, indices }) => {
-          ctx.fillStyle = style;
-          for (let k = 0; k < indices.length; k++) {
-            const i = indices[k];
-            const localT = Math.max(0, Math.min(1, (gatherProgress - delays[i]) / 0.55));
-            const ease = localT * localT * (3.0 - 2.0 * localT);
+        const progress = Math.min(1, elapsed / 1.4);
+        const eased = easeOutCubic(progress);
+        const alpha = Math.min(1, elapsed / 0.85);
+        const scale = 0.93 + 0.07 * eased;
+        const driftY = Math.sin(elapsed * 0.9) * 4;
 
-            const dx = Math.sin(t * Math.PI * 4.0 + phase[i]) * amp[i] * driftStrength;
-            const dy = Math.cos(t * Math.PI * 3.4 + phase[i]) * amp[i] * driftStrength;
-
-            const px = sx[i] + (tx[i] - sx[i]) * ease + dx;
-            const py = sy[i] + (ty[i] - sy[i]) * ease + dy;
-            const sz = sizes[i];
-            ctx.fillRect(px, py, sz, sz);
-          }
-        });
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy + driftY);
+        ctx.scale(scale, scale);
+        ctx.drawImage(portraitImg, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+        ctx.restore();
       }
 
       function loop(now) {
