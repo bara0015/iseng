@@ -73,7 +73,7 @@
   </style>
 </head>
 <body class="bg-black text-pink-200 overflow-hidden">
-  <!-- Full-screen Canvas for Love Touch + Exact Portrait animation -->
+  <!-- Full-screen Canvas for Love Touch + Particle-to-Portrait animation -->
   <canvas id="scene"></canvas>
 
   <!-- Tiny subtle reset button (top-right, safe-area aware) -->
@@ -297,28 +297,161 @@
       }
 
       // ============================================================
-      // Exact Portrait Image Loader & Reveal Animation
+      // Particle-to-Portrait Builder (Small Particles -> Exact Photo)
       // ============================================================
 
       let portraitImg = null;
       let portraitLoaded = false;
       let portraitError = false;
+      let portraitCorsOk = false;
+      let portraitParticles = null;
+      let portraitRect = { x: 0, y: 0, w: 0, h: 0 };
+
+      function computePortraitRect() {
+        if (!portraitImg) return { x: 0, y: 0, w: 0, h: 0 };
+        const imgW = portraitImg.naturalWidth || portraitImg.width;
+        const imgH = portraitImg.naturalHeight || portraitImg.height;
+        const imgRatio = imgW / imgH;
+
+        const maxW = width * 0.94;
+        const maxH = height * 0.84;
+        let drawW = maxW;
+        let drawH = drawW / imgRatio;
+        if (drawH > maxH) {
+          drawH = maxH;
+          drawW = drawH * imgRatio;
+        }
+        return {
+          x: cx - drawW * 0.5,
+          y: cy - drawH * 0.5,
+          w: drawW,
+          h: drawH,
+        };
+      }
+
+      function createSeededRng(seed = 1337) {
+        let s = seed >>> 0;
+        return () => {
+          s = (s + 0x6d2b79f5) >>> 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function buildPortraitParticles(img, rect) {
+        const offW = 140;
+        const aspect = (img.naturalHeight || img.height) / (img.naturalWidth || img.width);
+        const offH = Math.max(80, Math.round(offW * aspect));
+
+        const off = document.createElement("canvas");
+        off.width = offW;
+        off.height = offH;
+        const octx = off.getContext("2d", { willReadFrequently: true });
+        octx.drawImage(img, 0, 0, offW, offH);
+
+        let data;
+        try {
+          data = octx.getImageData(0, 0, offW, offH).data;
+        } catch {
+          portraitCorsOk = false;
+          return null;
+        }
+
+        portraitCorsOk = true;
+        const rng = createSeededRng(2026);
+        const total = offW * offH;
+        const buckets = new Map();
+
+        const tx = new Float32Array(total);
+        const ty = new Float32Array(total);
+        const sx = new Float32Array(total);
+        const sy = new Float32Array(total);
+        const delays = new Float32Array(total);
+        const sizes = new Float32Array(total);
+        const orbitAngle = new Float32Array(total);
+        const orbitRadius = new Float32Array(total);
+
+        const cellW = rect.w / offW;
+        const cellH = rect.h / offH;
+        const dotSize = Math.max(1.2, Math.min(3.2, Math.max(cellW, cellH) * 0.92));
+
+        for (let i = 0; i < total; i++) {
+          const idx = i * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+
+          const gx = i % offW;
+          const gy = (i / offW) | 0;
+
+          tx[i] = rect.x + (gx + 0.5) * cellW;
+          ty[i] = rect.y + (gy + 0.5) * cellH;
+
+          // Spawn from wide scattered ring/edges so formation looks dramatic
+          const ang = rng() * Math.PI * 2;
+          const dist = Math.max(width, height) * (0.35 + rng() * 0.75);
+          sx[i] = cx + Math.cos(ang) * dist;
+          sy[i] = cy + Math.sin(ang) * dist;
+
+          // Subtle center-to-edge staggered arrival
+          const normDist = Math.hypot((gx - offW * 0.5) / offW, (gy - offH * 0.5) / offH);
+          delays[i] = Math.min(0.45, normDist * 0.55 + rng() * 0.18);
+          sizes[i] = dotSize * (0.72 + rng() * 0.55);
+          orbitAngle[i] = rng() * Math.PI * 2;
+          orbitRadius[i] = 1.5 + rng() * 5.0;
+
+          // Quantize to 16-step RGB buckets for smooth color fidelity + fast batch fill
+          const qr = Math.min(255, Math.round(r / 16) * 16);
+          const qg = Math.min(255, Math.round(g / 16) * 16);
+          const qb = Math.min(255, Math.round(b / 16) * 16);
+          const key = (qr << 16) | (qg << 8) | qb;
+
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = { style: `rgb(${qr},${qg},${qb})`, indices: [] };
+            buckets.set(key, bucket);
+          }
+          bucket.indices.push(i);
+        }
+
+        return { buckets, tx, ty, sx, sy, delays, sizes, orbitAngle, orbitRadius };
+      }
 
       function loadPortraitImage() {
         const img = new Image();
+        img.crossOrigin = "anonymous";
         img.onload = () => {
           portraitImg = img;
           portraitLoaded = true;
           portraitError = false;
+          portraitRect = computePortraitRect();
+          portraitParticles = buildPortraitParticles(img, portraitRect);
         };
         img.onerror = () => {
-          portraitError = true;
+          // Retry without crossOrigin for plain display fallback
+          const fallback = new Image();
+          fallback.onload = () => {
+            portraitImg = fallback;
+            portraitLoaded = true;
+            portraitError = false;
+            portraitCorsOk = false;
+            portraitRect = computePortraitRect();
+          };
+          fallback.onerror = () => {
+            portraitError = true;
+          };
+          fallback.src = PORTRAIT_URL;
         };
         img.src = PORTRAIT_URL;
       }
 
       function easeOutCubic(x) {
         return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(x) {
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
       }
 
       // ============================================================
@@ -432,6 +565,13 @@
         heartScale = computeHeartScale();
         loveFontSize = Math.max(9, Math.min(15, Math.floor(heartScale * 0.9)));
 
+        if (portraitLoaded && portraitImg) {
+          portraitRect = computePortraitRect();
+          if (portraitCorsOk) {
+            portraitParticles = buildPortraitParticles(portraitImg, portraitRect);
+          }
+        }
+
         if ((state === "gather" || state === "explode") && particles.length > 0) {
           spawnParticles(450, state === "gather");
         }
@@ -516,6 +656,12 @@
         timer = 0;
         heartAlpha = 0;
         flashTimer = 0;
+        if (portraitLoaded && portraitImg) {
+          portraitRect = computePortraitRect();
+          if (portraitCorsOk && !portraitParticles) {
+            portraitParticles = buildPortraitParticles(portraitImg, portraitRect);
+          }
+        }
       }
 
       function triggerAction() {
@@ -589,32 +735,60 @@
           return;
         }
 
-        const imgW = portraitImg.naturalWidth || portraitImg.width;
-        const imgH = portraitImg.naturalHeight || portraitImg.height;
-        const imgRatio = imgW / imgH;
-
-        // Fit full photo inside viewport without cropping faces or text
-        const maxW = width * 0.94;
-        const maxH = height * 0.84;
-        let drawW = maxW;
-        let drawH = drawW / imgRatio;
-        if (drawH > maxH) {
-          drawH = maxH;
-          drawW = drawH * imgRatio;
-        }
-
-        const progress = Math.min(1, elapsed / 1.4);
-        const eased = easeOutCubic(progress);
-        const alpha = Math.min(1, elapsed / 0.85);
-        const scale = 0.93 + 0.07 * eased;
+        const rect = portraitRect.w > 0 ? portraitRect : computePortraitRect();
         const driftY = Math.sin(elapsed * 0.9) * 4;
 
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.translate(cx, cy + driftY);
-        ctx.scale(scale, scale);
-        ctx.drawImage(portraitImg, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
-        ctx.restore();
+        // 1) Small colored particles converge from outside to form the portrait (0s -> 3.6s)
+        const gatherSpan = 3.6;
+        const rawGather = Math.min(1, elapsed / gatherSpan);
+
+        if (portraitCorsOk && portraitParticles) {
+          const { buckets, tx, ty, sx, sy, delays, sizes, orbitAngle, orbitRadius } =
+            portraitParticles;
+
+          const particleAlpha = rawGather < 0.85 ? 1 : Math.max(0, 1 - (rawGather - 0.85) / 0.15);
+
+          if (particleAlpha > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = particleAlpha;
+
+            buckets.forEach(({ style, indices }) => {
+              ctx.fillStyle = style;
+              for (let k = 0; k < indices.length; k++) {
+                const i = indices[k];
+                const localT = Math.max(0, Math.min(1, (rawGather - delays[i]) / (1 - delays[i])));
+                const eased = easeInOutCubic(localT);
+
+                const swirl = (1 - eased) * orbitRadius[i];
+                const ox = Math.cos(orbitAngle[i] + elapsed * 2.2) * swirl;
+                const oy = Math.sin(orbitAngle[i] + elapsed * 2.2) * swirl;
+
+                const px = sx[i] + (tx[i] - sx[i]) * eased + ox;
+                const py = sy[i] + (ty[i] - sy[i]) * eased + oy + driftY;
+                const sz = sizes[i] * (0.55 + 0.45 * eased);
+
+                ctx.fillRect(px - sz * 0.5, py - sz * 0.5, sz, sz);
+              }
+            });
+
+            ctx.restore();
+          }
+        }
+
+        // 2) Crossfade into exact original photo so face, colors & details stay 100% sharp
+        const photoAlpha = portraitCorsOk
+          ? Math.max(0, Math.min(1, (elapsed - 2.3) / 1.35))
+          : Math.min(1, elapsed / 1.1);
+
+        if (photoAlpha > 0.005) {
+          const scale = 0.96 + 0.04 * easeOutCubic(photoAlpha);
+          ctx.save();
+          ctx.globalAlpha = photoAlpha;
+          ctx.translate(cx, cy + driftY);
+          ctx.scale(scale, scale);
+          ctx.drawImage(portraitImg, -rect.w * 0.5, -rect.h * 0.5, rect.w, rect.h);
+          ctx.restore();
+        }
       }
 
       function loop(now) {
