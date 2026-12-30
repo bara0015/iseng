@@ -73,10 +73,8 @@
   </style>
 </head>
 <body class="bg-black text-pink-200 overflow-hidden">
-  <!-- Full-screen Canvas for Love Touch + Portrait Explosion + Bouquet Particle Assembly -->
   <canvas id="scene"></canvas>
 
-  <!-- Tiny subtle reset button (top-right, safe-area aware) -->
   <button
     id="reset-btn"
     type="button"
@@ -90,7 +88,6 @@
     </svg>
   </button>
 
-  <!-- Default GitHub raw MP3 audio element -->
   <audio
     id="custom-audio"
     src="https://raw.githubusercontent.com/bara0015/iseng/bbee0eb51d32086afd8beb5035cb9155197cce2d/ssstik.io_1798027466741.mp3"
@@ -105,7 +102,6 @@
 
       const PORTRAIT_URL =
         "https://raw.githubusercontent.com/bara0015/iseng/c727836a6909d5e236f4bd671493a8079f67d75d/IMG_4019.jpeg";
-      const BOUQUET_IMAGE_URL = "target_bouquet.png";
 
       const canvas = document.getElementById("scene");
       const ctx = canvas.getContext("2d", { alpha: false });
@@ -113,7 +109,6 @@
       const resetBtn = document.getElementById("reset-btn");
       const customAudio = document.getElementById("custom-audio");
 
-      // Layout and responsive scaling state
       let width = 0;
       let height = 0;
       let cx = 0;
@@ -121,17 +116,12 @@
       let heartScale = 1;
       let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-      // Vibrant pink/red color palette
       const COLORS = [
         [255, 78, 128],
         [238, 48, 98],
         [255, 122, 162],
         [224, 42, 92],
       ];
-
-      // ============================================================
-      // Heart Geometry Helpers
-      // ============================================================
 
       function heartPoint(t, scale, ox, oy) {
         const x = 16 * Math.pow(Math.sin(t), 3);
@@ -148,10 +138,7 @@
         heartPoint((i * Math.PI * 2) / 160, 1, 0, 0)
       );
 
-      // ============================================================
-      // GitHub MP3 Audio + Web Audio API Fallback Synthesizer
-      // ============================================================
-
+      // Audio + fallback synth
       let audioCtx = null;
       let masterGain = null;
       let synthInterval = null;
@@ -263,7 +250,7 @@
             await ctxAudio.resume();
           }
         } catch {
-          // Browser blocked autoplay until first user gesture
+          // ignore
         }
 
         startSynthLoop();
@@ -315,10 +302,7 @@
         return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
       }
 
-      // ============================================================
-      // Particle-to-Portrait Builder + Portrait Explosion FX
-      // ============================================================
-
+      // Portrait state
       let portraitImg = null;
       let portraitLoaded = false;
       let portraitError = false;
@@ -326,7 +310,6 @@
       let portraitParticles = null;
       let portraitRect = { x: 0, y: 0, w: 0, h: 0 };
 
-      // 3-second explosion when portrait appears
       const PORTRAIT_EXPLOSION_DURATION = 3.0;
       let portraitBurstParticles = [];
       let portraitShockwaves = [];
@@ -490,12 +473,7 @@
         img.src = PORTRAIT_URL;
       }
 
-      // ============================================================
-      // Procedural Sunflower Bouquet Pixel Animation (No PNG needed!)
-      // Ported from Python Pygame (108x136 grid, 4 layers, sparks,
-      // 5.8s assemble + 3.0s hold + shockwave explosion)
-      // ============================================================
-
+      // Procedural Sunflower Bouquet (no external PNG required)
       const BOUQUET_GRID_W = 108;
       const BOUQUET_GRID_H = 136;
       const BOUQUET_ASSEMBLE_DURATION = 5.8;
@@ -561,7 +539,6 @@
           }
         }
 
-        // 1. Kertas goni
         const cxMid = Math.floor(BOUQUET_GRID_W / 2);
         for (let y = 58; y < 124; y++) {
           const t = (y - 58) / 66.0;
@@ -589,7 +566,6 @@
           }
         }
 
-        // 2. Daun hijau
         const leaves = [
           [24, 58, 13], [84, 58, 13], [34, 44, 12], [74, 44, 12],
           [54, 40, 14], [20, 72, 10], [88, 72, 10], [54, 66, 12],
@@ -614,16 +590,9 @@
           }
         }
 
-        // 3. Gugusan bunga matahari
         const flowers = [
-          [54, 26, 15],
-          [33, 34, 14],
-          [75, 34, 14],
-          [23, 52, 13],
-          [43, 52, 15],
-          [65, 52, 15],
-          [85, 52, 13],
-          [54, 64, 13],
+          [54, 26, 15], [33, 34, 14], [75, 34, 14], [23, 52, 13],
+          [43, 52, 15], [65, 52, 15], [85, 52, 13], [54, 64, 13],
         ];
         for (const [fx, fy, fr] of flowers) {
           const petals = 18;
@@ -664,7 +633,6 @@
           }
         }
 
-        // 4. Pita merah
         function drawEllipse(ex, ey, rx, ry, baseCol) {
           for (let y = Math.floor(ey - ry - 1); y <= Math.floor(ey + ry + 1); y++) {
             for (let x = Math.floor(ex - rx - 1); x <= Math.floor(ex + rx + 1); x++) {
@@ -783,7 +751,6 @@
           triggerBouquetExplosion();
         }
 
-        // Partikel emas melayang
         for (let i = 0; i < bouquetSparks.length; i++) {
           const s = bouquetSparks[i];
           s.x += s.vx * step;
@@ -842,7 +809,6 @@
           }
         }
 
-        // Shockwave
         for (let i = bouquetShockwaves.length - 1; i >= 0; i--) {
           const w = bouquetShockwaves[i];
           w.r += 18.0 * step;
@@ -860,10 +826,6 @@
 
         ctx.restore();
       }
-
-      // ============================================================
-      // Heart Particle System
-      // ============================================================
 
       class LoveParticle {
         constructor(tx, ty, isOutline) {
@@ -931,10 +893,6 @@
         }
       }
 
-      // ============================================================
-      // Scene State & Responsive Sizing
-      // ============================================================
-
       const PAUSE_DURATION = 5.0;
       const EXPLODE_DURATION = 4.2;
 
@@ -982,8 +940,8 @@
           buildBouquetParticles();
         }
 
-        if ((state === "gather" || state === "explode") && particles.length > 0) {
-          spawnParticles(450, state === "gather");
+        if (state === "gather" && particles.length > 0) {
+          spawnParticles(450, true);
         }
       }
 
@@ -1072,7 +1030,6 @@
             portraitParticles = buildPortraitParticles(portraitImg, portraitRect);
           }
         }
-        // Trigger 3-second explosion right when the portrait appears
         spawnPortraitExplosion();
       }
 
@@ -1142,10 +1099,6 @@
       resize();
       bindFirstGestureUnlock();
 
-      // ============================================================
-      // Main Animation Loop (60fps)
-      // ============================================================
-
       let lastTime = performance.now();
 
       function renderPortraitFrame(elapsed, dt) {
@@ -1177,7 +1130,6 @@
         ctx.save();
         ctx.translate(ox, oy);
 
-        // 1) Small colored particles converge from outside to form the portrait
         const gatherSpan = Math.min(2.6, PORTRAIT_EXPLOSION_DURATION);
         const rawGather = Math.min(1, elapsed / gatherSpan);
 
@@ -1211,7 +1163,6 @@
           }
         }
 
-        // 2) Crossfade into exact original photo
         const photoAlpha = portraitCorsOk
           ? Math.max(0, Math.min(1, (elapsed - 1.4) / 1.1))
           : Math.min(1, elapsed / 0.9);
@@ -1226,14 +1177,12 @@
           ctx.restore();
         }
 
-        // 3) Brief radial flash overlay at explosion start
         if (elapsed < 0.35) {
           const flashAlpha = (1 - elapsed / 0.35) * 0.45;
           ctx.fillStyle = `rgba(255, 210, 225, ${flashAlpha.toFixed(3)})`;
           ctx.fillRect(-ox, -oy, width, height);
         }
 
-        // 4) Expanding shockwaves
         for (let i = portraitShockwaves.length - 1; i >= 0; i--) {
           const w = portraitShockwaves[i];
           w.r += 16.0 * step;
@@ -1249,7 +1198,6 @@
           ctx.stroke();
         }
 
-        // 5) Explosion spark burst particles (3 seconds)
         for (let i = portraitBurstParticles.length - 1; i >= 0; i--) {
           const p = portraitBurstParticles[i];
           p.x += p.vx * step;
@@ -1267,7 +1215,6 @@
 
         ctx.restore();
 
-        // After 3 seconds of portrait + explosion, transition to bouquet animation
         if (elapsed >= PORTRAIT_EXPLOSION_DURATION) {
           startBouquetPhase();
         }
