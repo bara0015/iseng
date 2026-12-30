@@ -1,0 +1,1474 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#000000" />
+  <title>Love Touch</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100svh;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background-color: #000000;
+      touch-action: manipulation;
+      font-family: "Inter", Arial, Helvetica, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+
+    .hud-top-right {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      top: max(12px, env(safe-area-inset-top));
+      z-index: 20;
+    }
+
+    .hud-pill {
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      background: rgba(25, 10, 18, 0.55);
+      border: 1px solid rgba(255, 115, 155, 0.24);
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+    }
+
+    .hud-pill:hover {
+      background: rgba(45, 16, 30, 0.72);
+      border-color: rgba(255, 115, 155, 0.48);
+    }
+
+    .hud-pill:active {
+      transform: scale(0.95);
+    }
+  </style>
+</head>
+<body class="bg-black text-pink-200 overflow-hidden">
+  <!-- Full-screen Canvas for Love Touch + Portrait Explosion + Sunflower Bouquet + Final Photo -->
+  <canvas id="scene"></canvas>
+
+  <!-- Tiny subtle reset button (top-right, safe-area aware) -->
+  <button
+    id="reset-btn"
+    type="button"
+    aria-label="Reset animasi"
+    title="Reset (R)"
+    class="hud-top-right hud-pill flex items-center justify-center w-8 h-8 rounded-full text-pink-300/75 hover:text-pink-100"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+      <path d="M3 3v5h5"></path>
+    </svg>
+  </button>
+
+  <!-- Default GitHub raw MP3 audio element -->
+  <audio
+    id="custom-audio"
+    src="https://raw.githubusercontent.com/bara0015/iseng/bbee0eb51d32086afd8beb5035cb9155197cce2d/ssstik.io_1798027466741.mp3"
+    loop
+    preload="auto"
+    playsinline
+  ></audio>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const PORTRAIT_URL =
+        "https://raw.githubusercontent.com/bara0015/iseng/c727836a6909d5e236f4bd671493a8079f67d75d/IMG_4019.jpeg";
+      const FINAL_PHOTO_URL =
+        "https://raw.githubusercontent.com/bara0015/iseng/32ce43052b995ee94aa426b2f46e21efe3500888/IMG_4176.jpeg";
+
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const resetBtn = document.getElementById("reset-btn");
+      const customAudio = document.getElementById("custom-audio");
+
+      let width = 0;
+      let height = 0;
+      let cx = 0;
+      let cy = 0;
+      let heartScale = 1;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      const COLORS = [
+        [255, 78, 128],
+        [238, 48, 98],
+        [255, 122, 162],
+        [224, 42, 92],
+      ];
+
+      function heartPoint(t, scale, ox, oy) {
+        const x = 16 * Math.pow(Math.sin(t), 3);
+        const y = -(
+          13 * Math.cos(t) -
+          5 * Math.cos(2 * t) -
+          2 * Math.cos(3 * t) -
+          Math.cos(4 * t)
+        );
+        return [ox + x * scale, oy + y * scale];
+      }
+
+      const baseHeartPoly = Array.from({ length: 160 }, (_, i) =>
+        heartPoint((i * Math.PI * 2) / 160, 1, 0, 0)
+      );
+
+      // ============================================================
+      // GitHub MP3 Audio + Web Audio API Fallback Synthesizer
+      // ============================================================
+
+      let audioCtx = null;
+      let masterGain = null;
+      let synthInterval = null;
+      let isUsingCustomMp3 = true;
+      let synthStep = 0;
+
+      const CHORDS = [
+        [261.63, 329.63, 392.0, 493.88],
+        [220.0, 261.63, 329.63, 392.0],
+        [174.61, 220.0, 261.63, 329.63],
+        [196.0, 246.94, 293.66, 329.63],
+      ];
+
+      const ARPEGGIO = [
+        523.25, 659.25, 783.99, 659.25,
+        493.88, 659.25, 783.99, 587.33,
+        440.0, 523.25, 659.25, 523.25,
+        493.88, 587.33, 659.25, 587.33,
+      ];
+
+      function initAudioContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!audioCtx) {
+          audioCtx = new AudioCtx();
+          masterGain = audioCtx.createGain();
+          masterGain.gain.value = 0.32;
+          masterGain.connect(audioCtx.destination);
+        }
+        return audioCtx;
+      }
+
+      function playChordPad(freqs, duration) {
+        if (!audioCtx || !masterGain || audioCtx.state !== "running") return;
+        const now = audioCtx.currentTime;
+        freqs.forEach((freq) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(0.03, now + 0.45);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(now);
+          osc.stop(now + duration + 0.05);
+        });
+      }
+
+      function playArpNote(freq) {
+        if (!audioCtx || !masterGain || audioCtx.state !== "running") return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.055, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+
+        osc.connect(gain);
+        gain.connect(masterGain);
+        osc.start(now);
+        osc.stop(now + 0.9);
+      }
+
+      function startSynthLoop() {
+        if (synthInterval || isUsingCustomMp3) return;
+        const ctxAudio = initAudioContext();
+        if (!ctxAudio) return;
+
+        synthInterval = window.setInterval(() => {
+          if (!audioCtx || audioCtx.state !== "running" || isUsingCustomMp3) return;
+          if (synthStep % 4 === 0) {
+            const chordIdx = Math.floor(synthStep / 4) % CHORDS.length;
+            playChordPad(CHORDS[chordIdx], 2.15);
+          }
+          playArpNote(ARPEGGIO[synthStep % ARPEGGIO.length]);
+          synthStep++;
+        }, 520);
+      }
+
+      customAudio.addEventListener("error", () => {
+        if (!isUsingCustomMp3) return;
+        isUsingCustomMp3 = false;
+        tryAutoplay();
+      });
+
+      async function tryAutoplay() {
+        if (isUsingCustomMp3) {
+          try {
+            await customAudio.play();
+            return true;
+          } catch {
+            return false;
+          }
+        }
+
+        const ctxAudio = initAudioContext();
+        if (!ctxAudio) return false;
+
+        try {
+          if (ctxAudio.state === "suspended") {
+            await ctxAudio.resume();
+          }
+        } catch {
+          // ignore
+        }
+
+        startSynthLoop();
+        return ctxAudio.state === "running";
+      }
+
+      function bindFirstGestureUnlock() {
+        const unlock = async () => {
+          if (isUsingCustomMp3) {
+            try {
+              await customAudio.play();
+            } catch {
+              // ignore
+            }
+          } else {
+            const ctxAudio = initAudioContext();
+            if (ctxAudio && ctxAudio.state === "suspended") {
+              try {
+                await ctxAudio.resume();
+              } catch {
+                // ignore
+              }
+            }
+            startSynthLoop();
+          }
+          window.removeEventListener("pointerdown", unlock);
+          window.removeEventListener("keydown", unlock);
+        };
+
+        window.addEventListener("pointerdown", unlock, { once: true });
+        window.addEventListener("keydown", unlock, { once: true });
+      }
+
+      // ============================================================
+      // Portrait + Explosion State
+      // ============================================================
+
+      let portraitImg = null;
+      let portraitLoaded = false;
+      let portraitError = false;
+      let portraitCorsOk = false;
+      let portraitParticles = null;
+      let portraitRect = { x: 0, y: 0, w: 0, h: 0 };
+
+      const PORTRAIT_FORM_DURATION = 4.2;     // partikel -> foto cewek
+      const PORTRAIT_HOLD_DURATION = 1.6;     // foto cewek utuh sebentar
+      const PORTRAIT_EXPLODE_DURATION = 1.6;  // foto cewek meledak sebelum bunga muncul
+
+      let portraitExploded = false;
+      let portraitBurstParticles = [];
+      let portraitShockwaves = [];
+      let portraitShake = 0;
+
+      // Final Photo (appears right after sunflower bouquet explodes)
+      let finalPhotoImg = null;
+      let finalPhotoLoaded = false;
+      let finalPhotoError = false;
+      let finalPhotoRect = { x: 0, y: 0, w: 0, h: 0 };
+      let finalPhotoTimer = 0;
+
+      function computeImageRect(img) {
+        if (!img) return { x: 0, y: 0, w: 0, h: 0 };
+        const imgW = img.naturalWidth || img.width;
+        const imgH = img.naturalHeight || img.height;
+        const imgRatio = imgW / imgH;
+
+        const maxW = width * 0.94;
+        const maxH = height * 0.84;
+        let drawW = maxW;
+        let drawH = drawW / imgRatio;
+        if (drawH > maxH) {
+          drawH = maxH;
+          drawW = drawH * imgRatio;
+        }
+        return {
+          x: cx - drawW * 0.5,
+          y: cy - drawH * 0.5,
+          w: drawW,
+          h: drawH,
+        };
+      }
+
+      function computePortraitRect() {
+        return computeImageRect(portraitImg);
+      }
+
+      function createSeededRng(seed = 1337) {
+        let s = seed >>> 0;
+        return () => {
+          s = (s + 0x6d2b79f5) >>> 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function buildPortraitParticles(img, rect) {
+        const offW = 140;
+        const aspect = (img.naturalHeight || img.height) / (img.naturalWidth || img.width);
+        const offH = Math.max(80, Math.round(offW * aspect));
+
+        const off = document.createElement("canvas");
+        off.width = offW;
+        off.height = offH;
+        const octx = off.getContext("2d", { willReadFrequently: true });
+        octx.drawImage(img, 0, 0, offW, offH);
+
+        let data;
+        try {
+          data = octx.getImageData(0, 0, offW, offH).data;
+        } catch {
+          portraitCorsOk = false;
+          return null;
+        }
+
+        portraitCorsOk = true;
+        const rng = createSeededRng(2026);
+        const total = offW * offH;
+        const buckets = new Map();
+
+        const tx = new Float32Array(total);
+        const ty = new Float32Array(total);
+        const sx = new Float32Array(total);
+        const sy = new Float32Array(total);
+        const delays = new Float32Array(total);
+        const sizes = new Float32Array(total);
+        const orbitAngle = new Float32Array(total);
+        const orbitRadius = new Float32Array(total);
+
+        const cellW = rect.w / offW;
+        const cellH = rect.h / offH;
+        const dotSize = Math.max(1.2, Math.min(3.2, Math.max(cellW, cellH) * 0.92));
+
+        for (let i = 0; i < total; i++) {
+          const idx = i * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+
+          const gx = i % offW;
+          const gy = (i / offW) | 0;
+
+          tx[i] = rect.x + (gx + 0.5) * cellW;
+          ty[i] = rect.y + (gy + 0.5) * cellH;
+
+          const ang = rng() * Math.PI * 2;
+          const dist = Math.max(width, height) * (0.35 + rng() * 0.75);
+          sx[i] = cx + Math.cos(ang) * dist;
+          sy[i] = cy + Math.sin(ang) * dist;
+
+          const normDist = Math.hypot((gx - offW * 0.5) / offW, (gy - offH * 0.5) / offH);
+          delays[i] = Math.min(0.45, normDist * 0.55 + rng() * 0.18);
+          sizes[i] = dotSize * (0.72 + rng() * 0.55);
+          orbitAngle[i] = rng() * Math.PI * 2;
+          orbitRadius[i] = 1.5 + rng() * 5.0;
+
+          const qr = Math.min(255, Math.round(r / 16) * 16);
+          const qg = Math.min(255, Math.round(g / 16) * 16);
+          const qb = Math.min(255, Math.round(b / 16) * 16);
+          const key = (qr << 16) | (qg << 8) | qb;
+
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = { style: `rgb(${qr},${qg},${qb})`, indices: [] };
+            buckets.set(key, bucket);
+          }
+          bucket.indices.push(i);
+        }
+
+        return { buckets, tx, ty, sx, sy, delays, sizes, orbitAngle, orbitRadius };
+      }
+
+      function triggerPortraitExplosion() {
+        portraitExploded = true;
+        portraitShake = 20;
+        portraitShockwaves = [
+          { r: 10, alpha: 255, width: 5, color: [255, 135, 180] },
+          { r: 4, alpha: 210, width: 3, color: [255, 224, 120] },
+        ];
+        portraitBurstParticles = [];
+
+        const rect = portraitRect.w > 0 ? portraitRect : computePortraitRect();
+        const cols = 22;
+        const rows = 28;
+
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            const px = rect.x + ((gx + 0.5) / cols) * rect.w;
+            const py = rect.y + ((gy + 0.5) / rows) * rect.h;
+            const dx = px - cx;
+            const dy = py - cy;
+            const dist = Math.max(1, Math.hypot(dx, dy));
+            const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.45;
+            const spd = 4.5 + Math.random() * 11.5 + 140 / dist;
+            const palettePick = COLORS[Math.floor(Math.random() * COLORS.length)];
+
+            portraitBurstParticles.push({
+              x: px,
+              y: py,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - (1.5 + Math.random() * 3),
+              rot: 0,
+              vRot: (Math.random() - 0.5) * 0.28,
+              w: (rect.w / cols) * 0.92,
+              h: (rect.h / rows) * 0.92,
+              color: Math.random() < 0.28 ? [255, 224, 120] : palettePick,
+              alpha: 255,
+            });
+          }
+        }
+      }
+
+      function loadPortraitImage() {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          portraitImg = img;
+          portraitLoaded = true;
+          portraitError = false;
+          portraitRect = computePortraitRect();
+          portraitParticles = buildPortraitParticles(img, portraitRect);
+        };
+        img.onerror = () => {
+          const fallback = new Image();
+          fallback.onload = () => {
+            portraitImg = fallback;
+            portraitLoaded = true;
+            portraitError = false;
+            portraitCorsOk = false;
+            portraitRect = computePortraitRect();
+          };
+          fallback.onerror = () => {
+            portraitError = true;
+          };
+          fallback.src = PORTRAIT_URL;
+        };
+        img.src = PORTRAIT_URL;
+      }
+
+      function loadFinalPhotoImage() {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          finalPhotoImg = img;
+          finalPhotoLoaded = true;
+          finalPhotoError = false;
+          finalPhotoRect = computeImageRect(img);
+        };
+        img.onerror = () => {
+          const fallback = new Image();
+          fallback.onload = () => {
+            finalPhotoImg = fallback;
+            finalPhotoLoaded = true;
+            finalPhotoError = false;
+            finalPhotoRect = computeImageRect(fallback);
+          };
+          fallback.onerror = () => {
+            finalPhotoError = true;
+          };
+          fallback.src = FINAL_PHOTO_URL;
+        };
+        img.src = FINAL_PHOTO_URL;
+      }
+
+      function easeOutCubic(x) {
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(x) {
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      // ============================================================
+      // Procedural Sunflower Bouquet (After Portrait Explosion)
+      // ============================================================
+
+      const BOUQUET_GRID_W = 108;
+      const BOUQUET_GRID_H = 136;
+      const BOUQUET_ASSEMBLE_DURATION = 5.8;
+      const BOUQUET_HOLD_DURATION = 3.0;
+      const BOUQUET_EXPLODE_TO_PHOTO_DELAY = 0.85; // langsung munculkan foto setelah meledak
+      const BOUQUET_BG = "#070709";
+
+      const BOUQUET_PALETTE = {
+        burlap_hi:    [226, 200, 156],
+        burlap_light: [196, 166, 122],
+        burlap_mid:   [156, 128, 88],
+        burlap_dark:  [108, 85, 56],
+        leaf_dark:    [24, 58, 28],
+        leaf_mid:     [48, 96, 40],
+        leaf_hi:      [86, 134, 54],
+        petal_tip:    [255, 232, 118],
+        petal_gold:   [238, 184, 34],
+        petal_amber:  [196, 124, 18],
+        center_dark:  [54, 28, 12],
+        center_mid:   [96, 52, 22],
+        ribbon_hi:    [235, 92, 74],
+        ribbon_red:   [198, 48, 38],
+        ribbon_dark:  [126, 24, 20],
+        spark:        [255, 208, 74],
+      };
+
+      let bouquetParticles = [];
+      let bouquetSparks = [];
+      let bouquetShockwaves = [];
+      let bouquetCell = 4;
+      let bouquetOffsetX = 0;
+      let bouquetOffsetY = 0;
+      let bouquetExploded = false;
+      let bouquetExplodeElapsed = 0;
+      let bouquetShake = 0;
+      let bouquetTimer = 0;
+
+      function pixelHash(x, y) {
+        const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        return s - Math.floor(s);
+      }
+
+      function computeBouquetLayout() {
+        const maxW = width * 0.92;
+        const maxH = height * 0.88;
+        bouquetCell = Math.max(2.2, Math.min(maxW / BOUQUET_GRID_W, maxH / BOUQUET_GRID_H, 5.2));
+        const totalW = BOUQUET_GRID_W * bouquetCell;
+        const totalH = BOUQUET_GRID_H * bouquetCell;
+        bouquetOffsetX = cx - totalW * 0.5;
+        bouquetOffsetY = cy - totalH * 0.5;
+      }
+
+      function buildBouquetParticles() {
+        computeBouquetLayout();
+        const grid = Array.from({ length: BOUQUET_GRID_H }, () =>
+          new Array(BOUQUET_GRID_W).fill(null)
+        );
+
+        function put(x, y, color, layer) {
+          if (x >= 0 && x < BOUQUET_GRID_W && y >= 0 && y < BOUQUET_GRID_H) {
+            const prev = grid[y][x];
+            if (!prev || layer >= prev[1]) {
+              grid[y][x] = [color, layer];
+            }
+          }
+        }
+
+        const cxMid = Math.floor(BOUQUET_GRID_W / 2);
+        for (let y = 58; y < 124; y++) {
+          const t = (y - 58) / 66.0;
+          const halfW = 11 + t * 32;
+          const curve = Math.sin(t * Math.PI) * 3.0;
+          for (let x = Math.floor(cxMid - halfW); x <= Math.floor(cxMid + halfW); x++) {
+            const normX = (x - cxMid) / Math.max(1.0, halfW);
+            if (Math.abs(normX) > 1.0) continue;
+            const rimY = 58 + (1 - normX * normX) * 9;
+            const weave = (x * 2 + y) % 4 === 0 || (x - y * 2) % 4 === 0;
+            const n = pixelHash(x, y);
+            let col;
+            if (y < rimY + 2 && Math.abs(normX) > 0.72) col = BOUQUET_PALETTE.burlap_hi;
+            else if (Math.abs(normX) > 0.92) col = BOUQUET_PALETTE.burlap_dark;
+            else if (weave && n > 0.35) col = BOUQUET_PALETTE.burlap_light;
+            else if (n > 0.65 - curve * 0.03) col = BOUQUET_PALETTE.burlap_mid;
+            else col = BOUQUET_PALETTE.burlap_dark;
+            put(x, y, col, 0);
+          }
+        }
+
+        const leaves = [
+          [24, 58, 13], [84, 58, 13], [34, 44, 12], [74, 44, 12],
+          [54, 40, 14], [20, 72, 10], [88, 72, 10], [54, 66, 12],
+        ];
+        for (const [lx, ly, lr] of leaves) {
+          for (let y = ly - lr; y <= ly + lr; y++) {
+            for (let x = lx - lr; x <= lx + lr; x++) {
+              const d = Math.hypot(x - lx, y - ly);
+              if (d <= lr) {
+                const n = pixelHash(x, y);
+                let col;
+                if (d < lr * 0.45 && n > 0.65) col = BOUQUET_PALETTE.leaf_hi;
+                else if ((x + y) % 2 === 0) col = BOUQUET_PALETTE.leaf_mid;
+                else col = BOUQUET_PALETTE.leaf_dark;
+                put(x, y, col, 1);
+              }
+            }
+          }
+        }
+
+        const flowers = [
+          [54, 26, 15], [33, 34, 14], [75, 34, 14], [23, 52, 13],
+          [43, 52, 15], [65, 52, 15], [85, 52, 13], [54, 64, 13],
+        ];
+        for (const [fx, fy, fr] of flowers) {
+          const petals = 18;
+          for (let i = 0; i < petals; i++) {
+            const ang = (i / petals) * Math.PI * 2 + (fx % 5) * 0.17;
+            const px = fx + Math.cos(ang) * (fr * 0.86);
+            const py = fy + Math.sin(ang) * (fr * 0.86);
+            for (let y = Math.floor(py - 5); y <= Math.floor(py + 5); y++) {
+              for (let x = Math.floor(px - 5); x <= Math.floor(px + 5); x++) {
+                if (Math.hypot(x - px, y - py) <= 4.3) {
+                  const distC = Math.hypot(x - fx, y - fy);
+                  let col;
+                  if (distC > fr * 1.02) col = BOUQUET_PALETTE.petal_tip;
+                  else if (pixelHash(x, y) > 0.42) col = BOUQUET_PALETTE.petal_gold;
+                  else col = BOUQUET_PALETTE.petal_amber;
+                  put(x, y, col, 2);
+                }
+              }
+            }
+          }
+
+          const coreR = Math.max(4, Math.floor(fr * 0.44));
+          for (let y = fy - coreR; y <= fy + coreR; y++) {
+            for (let x = fx - coreR; x <= fx + coreR; x++) {
+              const dx = x - fx;
+              const dy = y - fy;
+              const d = Math.hypot(dx, dy);
+              if (d <= coreR) {
+                const spiral = Math.sin(Math.atan2(dy, dx) * 6 + d * 1.65);
+                const col = spiral > 0.25 ? BOUQUET_PALETTE.center_mid : BOUQUET_PALETTE.center_dark;
+                put(x, y, col, 2);
+              }
+            }
+          }
+        }
+
+        function drawEllipse(ex, ey, rx, ry, baseCol) {
+          for (let y = Math.floor(ey - ry - 1); y <= Math.floor(ey + ry + 1); y++) {
+            for (let x = Math.floor(ex - rx - 1); x <= Math.floor(ex + rx + 1); x++) {
+              const norm = ((x - ex) / rx) ** 2 + ((y - ey) / ry) ** 2;
+              if (norm <= 1.0) {
+                let col;
+                if (norm < 0.32) col = BOUQUET_PALETTE.ribbon_hi;
+                else if (norm > 0.82) col = BOUQUET_PALETTE.ribbon_dark;
+                else col = baseCol;
+                put(x, y, col, 3);
+              }
+            }
+          }
+        }
+
+        for (let step = 0; step < 24; step++) {
+          const t = step / 23.0;
+          const lx = 46 - t * 13 + Math.sin(t * 4.0) * 1.8;
+          const ly = 104 + t * 24;
+          const rx = 57 + t * 13 - Math.sin(t * 4.0) * 1.8;
+          const ry = 104 + t * 24;
+          drawEllipse(lx, ly, 5.2, 3.6, BOUQUET_PALETTE.ribbon_red);
+          drawEllipse(rx, ry, 5.2, 3.6, BOUQUET_PALETTE.ribbon_red);
+        }
+
+        drawEllipse(39, 100, 13, 10, BOUQUET_PALETTE.ribbon_red);
+        drawEllipse(69, 100, 13, 10, BOUQUET_PALETTE.ribbon_red);
+        drawEllipse(54, 100, 7, 7, BOUQUET_PALETTE.ribbon_dark);
+
+        const layerBaseDelay = { 0: 0.0, 1: 1.0, 2: 2.0, 3: 3.0 };
+        const particles = [];
+        for (let y = 0; y < BOUQUET_GRID_H; y++) {
+          for (let x = 0; x < BOUQUET_GRID_W; x++) {
+            const item = grid[y][x];
+            if (!item) continue;
+            const [color, layer] = item;
+            const tx = bouquetOffsetX + x * bouquetCell;
+            const ty = bouquetOffsetY + y * bouquetCell;
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 120 + Math.random() * 420;
+            particles.push({
+              tx, ty,
+              x: tx + Math.cos(ang) * rad,
+              y: ty + Math.sin(ang) * rad,
+              vx: 0, vy: 0,
+              rot: 0,
+              vRot: (Math.random() * 2 - 1) * 0.18,
+              color,
+              rgbStr: `rgb(${color[0]},${color[1]},${color[2]})`,
+              layer,
+              delay: layerBaseDelay[layer] + Math.random() * 1.8,
+              exploded: false,
+              alpha: 255,
+            });
+          }
+        }
+        bouquetParticles = particles;
+      }
+
+      function createBouquetSparks(count = 85) {
+        bouquetSparks = Array.from({ length: count }, () => ({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          size: bouquetCell * (Math.random() < 0.35 ? 2 : 1),
+          vy: -(0.25 + Math.random() * 0.45),
+          vx: Math.random() * 0.4 - 0.2,
+          phase: Math.random() * Math.PI * 2,
+        }));
+      }
+
+      function startBouquetPhase() {
+        state = "bouquet";
+        bouquetTimer = 0;
+        bouquetExploded = false;
+        bouquetExplodeElapsed = 0;
+        bouquetShake = 0;
+        bouquetShockwaves = [];
+        heartAlpha = 0;
+        flashTimer = 0;
+        buildBouquetParticles();
+        createBouquetSparks(85);
+      }
+
+      function startFinalPhotoPhase() {
+        state = "finalPhoto";
+        finalPhotoTimer = 0;
+        if (finalPhotoLoaded && finalPhotoImg) {
+          finalPhotoRect = computeImageRect(finalPhotoImg);
+        }
+      }
+
+      function triggerBouquetExplosion() {
+        bouquetExploded = true;
+        bouquetExplodeElapsed = 0;
+        bouquetShake = 18.0;
+        const bCx = width * 0.5;
+        const bCy = height * 0.48;
+        bouquetShockwaves.push({ r: 12.0, alpha: 250.0, cx: bCx, cy: bCy });
+
+        for (let i = 0; i < bouquetParticles.length; i++) {
+          const p = bouquetParticles[i];
+          const dx = p.tx - bCx;
+          const dy = p.ty - bCy;
+          const dist = Math.max(1.0, Math.hypot(dx, dy));
+          const ang = Math.atan2(dy, dx) + (Math.random() * 0.56 - 0.28);
+          const spd = 4.0 + Math.random() * 12.0 + 180.0 / dist;
+          p.vx = Math.cos(ang) * spd;
+          p.vy = Math.sin(ang) * spd - (2.5 + Math.random() * 4.0);
+          p.exploded = true;
+        }
+      }
+
+      function renderBouquetFrame(dt) {
+        bouquetTimer += dt;
+        const step = dt * 60;
+
+        ctx.fillStyle = BOUQUET_BG;
+        ctx.fillRect(0, 0, width, height);
+
+        if (
+          bouquetTimer >= BOUQUET_ASSEMBLE_DURATION + BOUQUET_HOLD_DURATION &&
+          !bouquetExploded
+        ) {
+          triggerBouquetExplosion();
+        }
+
+        if (bouquetExploded) {
+          bouquetExplodeElapsed += dt;
+        }
+
+        for (let i = 0; i < bouquetSparks.length; i++) {
+          const s = bouquetSparks[i];
+          s.x += s.vx * step;
+          s.y += s.vy * step;
+          s.phase += 0.055 * step;
+          if (s.y < -20) s.y = height + 10;
+          if (s.x < 0) s.x = width;
+          else if (s.x > width) s.x = 0;
+          const a = Math.max(0, Math.min(1, 0.3 + 0.5 * Math.sin(s.phase)));
+          ctx.fillStyle = `rgba(${BOUQUET_PALETTE.spark[0]},${BOUQUET_PALETTE.spark[1]},${BOUQUET_PALETTE.spark[2]},${a.toFixed(3)})`;
+          ctx.fillRect(s.x, s.y, s.size, s.size);
+        }
+
+        let ox = 0;
+        let oy = 0;
+        if (bouquetShake > 0.2) {
+          ox = (Math.random() * 2 - 1) * bouquetShake;
+          oy = (Math.random() * 2 - 1) * bouquetShake;
+          bouquetShake *= Math.pow(0.89, step);
+        }
+
+        ctx.save();
+        ctx.translate(ox, oy);
+
+        const size = Math.max(1.5, bouquetCell);
+        for (let i = 0; i < bouquetParticles.length; i++) {
+          const p = bouquetParticles[i];
+          if (!p.exploded) {
+            const rawT = Math.max(0, Math.min(1, (bouquetTimer - p.delay) / 2.2));
+            const ease = easeOutCubic(rawT);
+            const blend = Math.min(1.0, 0.05 + ease * 0.28);
+            p.x += (p.tx - p.x) * blend;
+            p.y += (p.ty - p.y) * blend;
+            if (rawT > 0.94) {
+              p.x = p.tx;
+              p.y = p.ty;
+            }
+            ctx.fillStyle = p.rgbStr;
+            ctx.fillRect(p.x, p.y, size, size);
+          } else {
+            p.x += p.vx * step;
+            p.y += p.vy * step;
+            p.vy += 0.24 * step;
+            p.vx *= Math.pow(0.985, step);
+            p.rot += p.vRot * step;
+            p.alpha = Math.max(0, p.alpha - 3.6 * step);
+            if (p.alpha > 3) {
+              const a = (p.alpha / 255).toFixed(3);
+              ctx.save();
+              ctx.translate(p.x + size * 0.5, p.y + size * 0.5);
+              ctx.rotate(p.rot);
+              ctx.fillStyle = `rgba(${p.color[0]},${p.color[1]},${p.color[2]},${a})`;
+              ctx.fillRect(-size * 0.5, -size * 0.5, size, size);
+              ctx.restore();
+            }
+          }
+        }
+
+        for (let i = bouquetShockwaves.length - 1; i >= 0; i--) {
+          const w = bouquetShockwaves[i];
+          w.r += 18.0 * step;
+          w.alpha *= Math.pow(0.91, step);
+          if (w.alpha < 5) {
+            bouquetShockwaves.splice(i, 1);
+            continue;
+          }
+          ctx.beginPath();
+          ctx.arc(w.cx, w.cy, w.r, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 226, 118, ${(w.alpha / 255).toFixed(3)})`;
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Langsung munculkan foto setelah bunga meledak
+        if (bouquetExploded && bouquetExplodeElapsed >= BOUQUET_EXPLODE_TO_PHOTO_DELAY) {
+          startFinalPhotoPhase();
+        }
+      }
+
+      function renderFinalPhotoFrame(dt) {
+        finalPhotoTimer += dt;
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, width, height);
+
+        if (!finalPhotoLoaded || !finalPhotoImg) {
+          ctx.fillStyle = "rgba(255, 190, 210, 0.78)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = "16px Arial, sans-serif";
+          ctx.fillText(
+            finalPhotoError ? "Gagal memuat foto" : "Menyiapkan foto...",
+            cx,
+            cy
+          );
+          return;
+        }
+
+        const rect = finalPhotoRect.w > 0 ? finalPhotoRect : computeImageRect(finalPhotoImg);
+        const fadeIn = Math.min(1, finalPhotoTimer / 0.55);
+        const scale = 0.94 + 0.06 * easeOutCubic(fadeIn);
+        const driftY = Math.sin(finalPhotoTimer * 0.9) * 3.5;
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+        ctx.translate(cx, cy + driftY);
+        ctx.scale(scale, scale);
+        ctx.drawImage(finalPhotoImg, -rect.w * 0.5, -rect.h * 0.5, rect.w, rect.h);
+        ctx.restore();
+      }
+
+      // ============================================================
+      // Heart Particle System
+      // ============================================================
+
+      class LoveParticle {
+        constructor(tx, ty, isOutline) {
+          this.tx = tx;
+          this.ty = ty;
+          this.isOutline = isOutline;
+
+          const angle = Math.random() * Math.PI * 2;
+          const spread = Math.max(width, height);
+          const dist = Math.random() * spread * 0.45 + spread * 0.25;
+          this.x = cx + Math.cos(angle) * dist;
+          this.y = cy + Math.sin(angle) * dist;
+
+          this.vx = 0;
+          this.vy = 0;
+          this.color = isOutline
+            ? COLORS[Math.random() < 0.5 ? 0 : 2]
+            : COLORS[Math.floor(Math.random() * COLORS.length)];
+          this.alpha = isOutline ? 255 : 215;
+          this.delay = isOutline
+            ? Math.random() * 0.9
+            : 0.15 + Math.random() * 1.25;
+        }
+
+        explode(power = 1.0) {
+          const dx = this.x - cx;
+          const dy = this.y - cy;
+          const dist = Math.hypot(dx, dy);
+          let nx, ny;
+
+          if (dist < 1e-4) {
+            const ang = Math.random() * Math.PI * 2;
+            nx = Math.cos(ang);
+            ny = Math.sin(ang);
+          } else {
+            nx = dx / dist;
+            ny = dy / dist;
+          }
+
+          const speed = (4.2 + Math.random() * 9.8) * power;
+          this.vx = nx * speed + (Math.random() * 2.8 - 1.4);
+          this.vy = ny * speed + (Math.random() * 2.8 - 1.4);
+        }
+
+        update(phase, elapsed, dt) {
+          if (phase === "gather") {
+            if (elapsed < this.delay) return;
+            const stiffness = this.isOutline ? 5.6 : 4.8;
+            const ax = (this.tx - this.x) * stiffness;
+            const ay = (this.ty - this.y) * stiffness;
+            this.vx = (this.vx + ax * dt) * 0.84;
+            this.vy = (this.vy + ay * dt) * 0.84;
+            this.x += this.vx * dt * 60;
+            this.y += this.vy * dt * 60;
+          } else if (phase === "explode") {
+            this.x += this.vx * dt * 60;
+            this.y += this.vy * dt * 60;
+            this.vx *= 0.986;
+            this.vy *= 0.986;
+            const fadeRate = elapsed > 2.4 ? 180 : 45;
+            this.alpha = Math.max(0, this.alpha - fadeRate * dt);
+          } else {
+            this.alpha = 0;
+          }
+        }
+      }
+
+      const PAUSE_DURATION = 5.0;
+      const EXPLODE_DURATION = 4.2;
+
+      let state = "start";
+      let timer = 0;
+      let heartAlpha = 0;
+      let flashTimer = 0;
+      let nextFlashAt = 4.2;
+      let particles = [];
+      let loveFontSize = 11;
+      let rafId = null;
+
+      function computeHeartScale() {
+        const isPortrait = height > width;
+        const widthFactor = isPortrait ? 0.86 : 0.62;
+        const heightFactor = isPortrait ? 0.62 : 0.74;
+        const maxScaleByWidth = (width * widthFactor) / 32;
+        const maxScaleByHeight = (height * heightFactor) / 30;
+        return Math.min(maxScaleByWidth, maxScaleByHeight);
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        width = rect.width || window.innerWidth;
+        height = rect.height || window.innerHeight;
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        cx = width * 0.5;
+        cy = height * (height > width ? 0.48 : 0.5);
+        heartScale = computeHeartScale();
+        loveFontSize = Math.max(9, Math.min(15, Math.floor(heartScale * 0.9)));
+
+        if (portraitLoaded && portraitImg) {
+          portraitRect = computePortraitRect();
+          if (portraitCorsOk) {
+            portraitParticles = buildPortraitParticles(portraitImg, portraitRect);
+          }
+        }
+
+        if (finalPhotoLoaded && finalPhotoImg) {
+          finalPhotoRect = computeImageRect(finalPhotoImg);
+        }
+
+        if (state === "bouquet") {
+          buildBouquetParticles();
+        }
+
+        if (state === "gather" && particles.length > 0) {
+          spawnParticles(450, true);
+        }
+      }
+
+      function spawnParticles(targetCount = 450, instant = false) {
+        particles = [];
+
+        const outlineCount = 130;
+        for (let i = 0; i < outlineCount; i++) {
+          const t = (i / outlineCount) * Math.PI * 2;
+          const [tx, ty] = heartPoint(t, heartScale, cx, cy);
+          const p = new LoveParticle(tx, ty, true);
+          if (instant) {
+            p.x = tx;
+            p.y = ty;
+            p.delay = 0;
+          }
+          particles.push(p);
+        }
+
+        const rings = [
+          { r: 0.87, count: 96 },
+          { r: 0.72, count: 78 },
+          { r: 0.56, count: 60 },
+          { r: 0.40, count: 44 },
+          { r: 0.25, count: 28 },
+          { r: 0.12, count: 14 },
+        ];
+
+        for (const ring of rings) {
+          const angleOffset = ring.r * 2.1;
+          for (let i = 0; i < ring.count; i++) {
+            const t = (i / ring.count) * Math.PI * 2 + angleOffset;
+            const jitter = (Math.random() - 0.5) * 0.04;
+            const [tx, ty] = heartPoint(t, heartScale * (ring.r + jitter), cx, cy);
+            const p = new LoveParticle(tx, ty, false);
+            if (instant) {
+              p.x = tx;
+              p.y = ty;
+              p.delay = 0;
+            }
+            particles.push(p);
+          }
+        }
+
+        while (particles.length < targetCount) {
+          const t = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random() * 0.92);
+          const [tx, ty] = heartPoint(t, heartScale * r, cx, cy);
+          const p = new LoveParticle(tx, ty, false);
+          if (instant) {
+            p.x = tx;
+            p.y = ty;
+            p.delay = 0;
+          }
+          particles.push(p);
+        }
+      }
+
+      function startGatherCycle() {
+        state = "gather";
+        timer = 0;
+        heartAlpha = 26;
+        flashTimer = 0;
+        nextFlashAt = 4.2;
+        spawnParticles(450, false);
+      }
+
+      function enterPausePhase() {
+        state = "pause";
+        timer = 0;
+        heartAlpha = 0;
+        flashTimer = 0;
+        particles.forEach((p) => {
+          p.alpha = 0;
+        });
+      }
+
+      function startPortraitPhase() {
+        state = "portrait";
+        timer = 0;
+        heartAlpha = 0;
+        flashTimer = 0;
+        portraitExploded = false;
+        portraitBurstParticles = [];
+        portraitShockwaves = [];
+        portraitShake = 0;
+        if (portraitLoaded && portraitImg) {
+          portraitRect = computePortraitRect();
+          if (portraitCorsOk && !portraitParticles) {
+            portraitParticles = buildPortraitParticles(portraitImg, portraitRect);
+          }
+        }
+      }
+
+      function triggerAction() {
+        if (state === "start") {
+          startGatherCycle();
+        } else if (state === "gather") {
+          state = "explode";
+          timer = 0;
+          flashTimer = 0.18;
+          nextFlashAt = 4.2;
+          particles.forEach((p) => p.explode(1.15));
+        } else if (state === "explode") {
+          enterPausePhase();
+        } else if (state === "pause") {
+          startPortraitPhase();
+        } else if (state === "portrait") {
+          if (!portraitExploded) {
+            triggerPortraitExplosion();
+            timer = PORTRAIT_FORM_DURATION + PORTRAIT_HOLD_DURATION;
+          } else {
+            startBouquetPhase();
+          }
+        } else if (state === "bouquet") {
+          if (!bouquetExploded) {
+            triggerBouquetExplosion();
+          } else {
+            startFinalPhotoPhase();
+          }
+        } else if (state === "finalPhoto") {
+          resetScene();
+        }
+      }
+
+      function resetScene() {
+        state = "start";
+        timer = 0;
+        heartAlpha = 0;
+        flashTimer = 0;
+        nextFlashAt = 4.2;
+        particles = [];
+        portraitExploded = false;
+        portraitBurstParticles = [];
+        portraitShockwaves = [];
+        portraitShake = 0;
+        bouquetParticles = [];
+        bouquetSparks = [];
+        bouquetShockwaves = [];
+        bouquetExploded = false;
+        bouquetExplodeElapsed = 0;
+        bouquetShake = 0;
+        bouquetTimer = 0;
+        finalPhotoTimer = 0;
+      }
+
+      window.addEventListener("resize", resize);
+      window.addEventListener("orientationchange", () => {
+        setTimeout(resize, 120);
+      });
+
+      canvas.addEventListener("pointerdown", triggerAction);
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetScene();
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "r" || e.key === "R") {
+          resetScene();
+        } else if (e.code === "Space") {
+          e.preventDefault();
+          triggerAction();
+        }
+      });
+
+      loadPortraitImage();
+      loadFinalPhotoImage();
+      resize();
+      bindFirstGestureUnlock();
+
+      let lastTime = performance.now();
+
+      function renderPortraitFrame(elapsed, dt) {
+        const step = dt * 60;
+
+        if (!portraitLoaded || !portraitImg) {
+          ctx.fillStyle = "rgba(255, 190, 210, 0.72)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = "16px Arial, sans-serif";
+          ctx.fillText(
+            portraitError ? "Gagal memuat foto" : "Menyiapkan foto...",
+            cx,
+            cy
+          );
+          return;
+        }
+
+        const rect = portraitRect.w > 0 ? portraitRect : computePortraitRect();
+        const driftY = Math.sin(elapsed * 0.9) * 4;
+        const explodeStart = PORTRAIT_FORM_DURATION + PORTRAIT_HOLD_DURATION;
+
+        if (elapsed >= explodeStart && !portraitExploded) {
+          triggerPortraitExplosion();
+        }
+
+        let ox = 0;
+        let oy = 0;
+        if (portraitShake > 0.25) {
+          ox = (Math.random() * 2 - 1) * portraitShake;
+          oy = (Math.random() * 2 - 1) * portraitShake;
+          portraitShake *= Math.pow(0.9, step);
+        }
+
+        ctx.save();
+        ctx.translate(ox, oy);
+
+        if (!portraitExploded) {
+          const gatherSpan = 3.2;
+          const rawGather = Math.min(1, elapsed / gatherSpan);
+
+          if (portraitCorsOk && portraitParticles) {
+            const { buckets, tx, ty, sx, sy, delays, sizes, orbitAngle, orbitRadius } =
+              portraitParticles;
+            const particleAlpha = rawGather < 0.85 ? 1 : Math.max(0, 1 - (rawGather - 0.85) / 0.15);
+
+            if (particleAlpha > 0.01) {
+              ctx.save();
+              ctx.globalAlpha = particleAlpha;
+
+              buckets.forEach(({ style, indices }) => {
+                ctx.fillStyle = style;
+                for (let k = 0; k < indices.length; k++) {
+                  const i = indices[k];
+                  const localT = Math.max(0, Math.min(1, (rawGather - delays[i]) / (1 - delays[i])));
+                  const eased = easeInOutCubic(localT);
+                  const swirl = (1 - eased) * orbitRadius[i];
+                  const px = sx[i] + (tx[i] - sx[i]) * eased + Math.cos(orbitAngle[i] + elapsed * 2.2) * swirl;
+                  const py = sy[i] + (ty[i] - sy[i]) * eased + Math.sin(orbitAngle[i] + elapsed * 2.2) * swirl + driftY;
+                  const sz = sizes[i] * (0.55 + 0.45 * eased);
+                  ctx.fillRect(px - sz * 0.5, py - sz * 0.5, sz, sz);
+                }
+              });
+
+              ctx.restore();
+            }
+          }
+
+          const photoAlpha = portraitCorsOk
+            ? Math.max(0, Math.min(1, (elapsed - 2.0) / 1.2))
+            : Math.min(1, elapsed / 1.0);
+
+          if (photoAlpha > 0.005) {
+            const scale = 0.96 + 0.04 * easeOutCubic(photoAlpha);
+            ctx.save();
+            ctx.globalAlpha = photoAlpha;
+            ctx.translate(cx, cy + driftY);
+            ctx.scale(scale, scale);
+            ctx.drawImage(portraitImg, -rect.w * 0.5, -rect.h * 0.5, rect.w, rect.h);
+            ctx.restore();
+          }
+        } else {
+          for (let i = portraitBurstParticles.length - 1; i >= 0; i--) {
+            const p = portraitBurstParticles[i];
+            p.x += p.vx * step;
+            p.y += p.vy * step;
+            p.vy += 0.22 * step;
+            p.vx *= Math.pow(0.985, step);
+            p.rot += p.vRot * step;
+            p.alpha = Math.max(0, p.alpha - 3.6 * step);
+            if (p.alpha <= 3) {
+              portraitBurstParticles.splice(i, 1);
+              continue;
+            }
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.fillStyle = `rgba(${p.color[0]},${p.color[1]},${p.color[2]},${(p.alpha / 255).toFixed(3)})`;
+            ctx.fillRect(-p.w * 0.5, -p.h * 0.5, p.w, p.h);
+            ctx.restore();
+          }
+
+          for (let i = portraitShockwaves.length - 1; i >= 0; i--) {
+            const w = portraitShockwaves[i];
+            w.r += 17 * step;
+            w.alpha *= Math.pow(0.91, step);
+            if (w.alpha < 5) {
+              portraitShockwaves.splice(i, 1);
+              continue;
+            }
+            ctx.beginPath();
+            ctx.arc(cx, cy, w.r, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${w.color[0]},${w.color[1]},${w.color[2]},${(w.alpha / 255).toFixed(3)})`;
+            ctx.lineWidth = w.width;
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+
+        if (elapsed >= explodeStart + PORTRAIT_EXPLODE_DURATION) {
+          startBouquetPhase();
+        }
+      }
+
+      function loop(now) {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        if (state === "bouquet") {
+          renderBouquetFrame(dt);
+          rafId = requestAnimationFrame(loop);
+          return;
+        }
+
+        if (state === "finalPhoto") {
+          renderFinalPhotoFrame(dt);
+          rafId = requestAnimationFrame(loop);
+          return;
+        }
+
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, width, height);
+
+        if (state === "start") {
+          const breathe = 0.96 + 0.04 * Math.sin(now * 0.003);
+          const titleSize = Math.max(44, Math.min(92, Math.floor(Math.min(width, height) * 0.14)));
+          const subSize = Math.max(16, Math.min(28, Math.floor(Math.min(width, height) * 0.042)));
+
+          ctx.save();
+          ctx.translate(cx, cy - 16);
+          ctx.scale(breathe, breathe);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.shadowColor = "rgba(248, 112, 156, 0.55)";
+          ctx.shadowBlur = 26;
+          ctx.fillStyle = "rgb(248, 112, 156)";
+          ctx.font = `bold ${titleSize}px Arial, sans-serif`;
+          ctx.fillText("START", 0, 0);
+          ctx.restore();
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgb(196, 82, 122)";
+          ctx.font = `${subSize}px Arial, sans-serif`;
+          ctx.fillText("tap to send love", cx, cy + titleSize * 0.52);
+        } else if (state === "portrait") {
+          timer += dt;
+          renderPortraitFrame(timer, dt);
+        } else {
+          timer += dt;
+          let scaleFactor = heartScale;
+
+          if (state === "gather") {
+            heartAlpha = Math.min(62, heartAlpha + 10 * dt);
+            if (timer >= 6.5) {
+              state = "explode";
+              timer = 0;
+              flashTimer = 0.18;
+              nextFlashAt = 4.2;
+              particles.forEach((p) => p.explode(1.05));
+            }
+          } else if (state === "explode") {
+            const pulse = (Math.sin(timer * 3.0) + 1.0) * 0.5;
+            heartAlpha = 70 + pulse * 95;
+            scaleFactor = heartScale * (1.0 + pulse * 0.06);
+            if (timer >= nextFlashAt) {
+              flashTimer = 0.24;
+              nextFlashAt = timer + 4.2;
+            }
+            if (timer >= EXPLODE_DURATION) {
+              enterPausePhase();
+            }
+          } else if (state === "pause") {
+            heartAlpha = 0;
+            if (timer >= PAUSE_DURATION) {
+              startPortraitPhase();
+            }
+          }
+
+          if (flashTimer > 0) {
+            flashTimer = Math.max(0, flashTimer - dt);
+          }
+
+          if (heartAlpha > 0.5 || flashTimer > 0) {
+            ctx.beginPath();
+            for (let i = 0; i < baseHeartPoly.length; i++) {
+              const px = cx + baseHeartPoly[i][0] * scaleFactor;
+              const py = cy + baseHeartPoly[i][1] * scaleFactor;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+
+            ctx.fillStyle =
+              flashTimer > 0
+                ? "rgba(236, 18, 66, 0.88)"
+                : `rgba(115, 16, 46, ${(heartAlpha / 255).toFixed(3)})`;
+            ctx.fill();
+          }
+
+          for (let i = 0; i < particles.length; i++) {
+            particles[i].update(state, timer, dt);
+          }
+
+          if (state !== "pause") {
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.font = `bold ${loveFontSize}px Arial, sans-serif`;
+            for (let i = 0; i < particles.length; i++) {
+              const p = particles[i];
+              if (state === "gather" && timer < p.delay) continue;
+              if (p.alpha <= 1) continue;
+              const [r, g, b] = p.color;
+              ctx.fillStyle = `rgba(${r},${g},${b},${(p.alpha / 255).toFixed(3)})`;
+              ctx.fillText("iloveyou", p.x, p.y);
+            }
+          }
+        }
+
+        rafId = requestAnimationFrame(loop);
+      }
+
+      window.addEventListener("load", () => {
+        tryAutoplay();
+        if (!rafId) {
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(loop);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
